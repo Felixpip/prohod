@@ -95,11 +95,11 @@
            border:1px solid rgba(0,0,0,.25); background:rgba(255,255,255,.8);
            color:#14161c; font:16px/1 system-ui,sans-serif; }
   body.vr #vrExit{ display:block; }
-  /* сноски (подписи) к воздуховодам, решёткам, оборудованию */
+  /* сноски: ставятся кликом по объекту, клик по сноске — убрать */
   #callouts{ position:fixed; inset:0; z-index:8; pointer-events:none; overflow:hidden; }
-  body.vr #callouts, body.no-callouts #callouts{ display:none; }
+  body.vr #callouts{ display:none; }
   .callout{ position:absolute; display:flex; align-items:center; gap:5px;
-            transform:translate(-11px,-50%); white-space:nowrap; }
+            transform:translate(-11px,-50%); white-space:nowrap; pointer-events:auto; cursor:pointer; }
   .callout b{ width:22px; height:22px; flex:0 0 22px; border-radius:50%;
               background:var(--acc); color:#fff; font:600 12px/22px system-ui,sans-serif;
               text-align:center; box-shadow:0 1px 4px rgba(0,0,0,.35); }
@@ -107,26 +107,16 @@
                  background:rgba(255,255,255,.93); border:1px solid rgba(0,0,0,.22);
                  color:#14161c; font-size:12px; line-height:1.5;
                  box-shadow:0 1px 4px rgba(0,0,0,.18); }
-  #labelBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
-             padding:11px 16px; border-radius:10px; cursor:pointer;
-             border:1px solid rgba(0,0,0,.18);
-             background:rgba(255,255,255,.86); color:var(--fg);
-             font:13px/1.2 inherit; backdrop-filter:blur(4px); }
-  @media (pointer: coarse){ #labelBtn{ top:160px; } }
-  #labelBtn.on{ display:block; }
-  #labelBtn.act{ border-color:var(--acc); color:var(--acc); }
-  body.vr #labelBtn{ display:none !important; }
 </style>
 </head>
 <body>
 <div id="dot"></div>
 <div id="hud"></div>
+<div id="callouts"></div>
 <div id="warn"></div>
-<button id="modeBtn">Камера: <b>пол</b></button>
+<button id="modeBtn">Камера: <b>полёт</b></button>
 <button id="vrBtn">🥽 VR</button>
 <button id="gyroBtn">📱 Гироскоп</button>
-<button id="labelBtn">🏷 Сноски: вкл</button>
-<div id="callouts"></div>
 <div id="vrMsg"><div><span></span></div><div><span></span></div></div>
 <button id="vrExit" aria-label="Выйти из VR">✕</button>
 <div id="pad" class="stick"><div class="knob"></div></div>
@@ -182,27 +172,6 @@ const JUMP       = 3.4;
 const FLY_SPEED  = 3.0;     // м/с — скорость полёта
 const SENS_MOUSE = 0.0022;
 const SENS_TOUCH = 0.0040;
-
-/* ═══════════════════════════ СНОСКИ (подписи) ═══════════════════════════
-   Подписи к воздуховодам, решёткам и оборудованию ищутся по именам объектов
-   модели (регистр и ё/е не важны) и по именам их материалов.
-   Если имя объекта не подходит — добавьте сноску вручную в CALLOUTS_MANUAL:
-   координаты x/y/z в метрах (их видно в HUD внизу слева). */
-const CALLOUT_RULES = [
-  { key:'duct',   label:'Воздуховод',
-    words:['воздуховод','воздухов','duct','вентканал','вентиляц',
-           '250х150','d100','d 100','ø100'] },
-  { key:'grille', label:'Решётка',
-    words:['решетк','решётк','grille','анемостат','диффузор','louver','жалюзи','grate',
-           'g line','gline','600х80','800х80'] },
-  { key:'equip',  label:'Оборудование',
-    words:['оборудован','equipment','агрегат','вентустанов','установк','кондиционер',
-           'сплит','приточн','вытяжн','вентилятор','haier','ad35','канальн'] },
-];
-const CALLOUTS_MANUAL = [
-  /* пример: { x:-2.0, y:2.35, z:-1.4, text:'Воздуховод' }, */
-];
-const CALLOUT_MAX = 24;   // больше сносок одновременно не показывать
 
 /* если модель в мм и её не уменьшили — масштаб задаётся здесь вручную */
 const AUTO_FIX_SCALE = true;
@@ -277,7 +246,7 @@ let ceilingY = null;    // верх модели — уровень «потол
 let ceilB = null;       // границы крыши {minX,maxX,minZ,maxZ}
 let flyB = null;        // границы полёта {minX,maxX,minZ,maxZ,minY,maxY}
 let flyStart = null;    // откуда начинается полёт
-let mode = 'floor';     // 'floor' | 'ceiling' | 'fly'
+let mode = 'fly';       // 'floor' | 'ceiling' | 'fly' — старт в полёте
 const MODE_NAMES = { floor: 'пол', ceiling: 'потолок', fly: 'полёт' };
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
@@ -299,18 +268,18 @@ const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
 const $vrBtn  = document.getElementById('vrBtn');
 const $gyroBtn = document.getElementById('gyroBtn');
-const $labelBtn = document.getElementById('labelBtn');
-const $callouts = document.getElementById('callouts');
 const $vrExit = document.getElementById('vrExit');
 const $vrMsg  = document.getElementById('vrMsg');
+const $callouts = document.getElementById('callouts');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка VR — стерео-режим</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Кнопка «Сноски» — подписи объектов</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка VR — стерео-режим</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска (тап по сноске — убрать)</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
      <div><kbd>Space</kbd> прыжок &nbsp; <kbd>Q</kbd> вниз (в полёте)</div>
-     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> режим камеры &nbsp; <kbd>N</kbd> сноски &nbsp; <kbd>Esc</kbd> выйти</div>`;
+     <div><kbd>клик</kbd> сноска на объекте &nbsp; <kbd>Z</kbd> убрать последнюю &nbsp; <kbd>X</kbd> убрать все &nbsp; <kbd>ПКМ</kbd> по сноске — убрать</div>
+     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> режим камеры &nbsp; <kbd>Esc</kbd> выйти</div>`;
 
 const draco = new DRACOLoader()
   .setDecoderPath('https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/');
@@ -578,120 +547,117 @@ function cycleMode() {
   setMode(next);
 }
 
-/* ═══════════════════════════ сноски: подписи объектов ═══════════════════════════ */
+/* ═══════════════════════════ сноски: клик по объекту ═══════════════════════════ */
 
-let calloutsOn = true;
-const calloutList = [];      // { pos: THREE.Vector3, el: HTMLElement }
+const calloutList = [];        // { pos: THREE.Vector3, el, num }
+let modelBox = null;           // габарит модели — чтобы узнавать стены/пол/потолок
 
-function normName(v) {
-  return String(v || '').toLowerCase()
-    .replace(/ё/g, 'е')
-    .replace(/(\d)\s*[xх×]\s*(\d)/g, '$1х$2')    // 600x80 / 600 x 80 / 600×80 -> 600х80
-    .replace(/\bd\s*[- ]?\s*(\d+)/g, 'd$1')          // d 100 / d-100 -> d100
-    .replace(/[\s_\-]+/g, ' ')
-    .trim();
-}
-
-function matchRule(name) {
-  const n = normName(name);
-  if (!n) return null;
-  for (const r of CALLOUT_RULES) {
-    if (r.words.some(w => n.includes(normName(w)))) return r;
-  }
-  return null;
-}
-
-/* имя объекта или имя его материала подходит под правило? */
-function objRule(o) {
-  const r = matchRule(o.name);
-  if (r) return r;
-  const mats = Array.isArray(o.material) ? o.material : (o.material ? [o.material] : []);
-  for (const m of mats) {
-    const r2 = matchRule(m && m.name);
-    if (r2) return r2;
-  }
-  return null;
-}
-
-/* имя объекта -> красивая подпись: 250x150 -> 250×150, d100 -> Ø100 */
 function prettyName(raw) {
-  let t = String(raw || '').trim();
-  t = t.replace(/(\d+)\s*[xх×]\s*(\d+)/gi, '$1×$2');
-  t = t.replace(/\bd\s*(\d+)/gi, 'Ø$1');
-  return t;
+  return String(raw || '').trim()
+    .replace(/(\d+)\s*[xх×]\s*(\d+)/gi, '$1×$2')
+    .replace(/\bd\s*(\d+)/gi, 'Ø$1');
 }
 
-/* если в имени объекта есть подробности (размеры, марка, номер) — берём его,
-   иначе — общее название категории с порядковым номером */
-function calloutLabel(o, rule, n) {
-  const raw = String(o.name || '').trim();
-  if (raw) {
-    const pretty = prettyName(raw);
-    if (/\d/.test(pretty) || /[A-Za-z]{2,}/.test(pretty)) return pretty;
-  }
-  return rule.label + ' ' + n;
+/* подпись сноски: имя объекта модели, если оно осмысленное, иначе «Сноска N» */
+function calloutText(obj, n) {
+  const raw = String((obj && obj.name) || '').trim();
+  const junk = /^(mesh|object|node|primitive|cube|plane|box|sphere|cylinder|group|scene|geometry|buffer|empty|line|circle|grid)\b/i;
+  if (raw && !junk.test(raw) && /[A-Za-zА-Яа-яЁё]/.test(raw)) return prettyName(raw);
+  return 'Сноска ' + n;
+}
+
+function renumberCallouts() {
+  calloutList.forEach((c, i) => { c.num.textContent = String(i + 1); });
 }
 
 function addCallout(pos, text) {
   const el = document.createElement('div');
   el.className = 'callout';
   const num = document.createElement('b');
-  num.textContent = String(calloutList.length + 1);
   const sp = document.createElement('span');
   sp.textContent = text;
   el.append(num, sp);
   el.style.display = 'none';
   $callouts.appendChild(el);
-  calloutList.push({ pos: pos.clone(), el });
+  const c = { pos: pos.clone(), el, num };
+  el.addEventListener('click', (e) => { e.stopPropagation(); removeCallout(c); });
+  calloutList.push(c);
+  renumberCallouts();
+  console.info(`[walker] сноска ${calloutList.length}: «${text}» в (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`);
+  return c;
 }
 
-function buildCallouts(root) {
-  /* 1) автоматически по именам объектов */
-  const hits = [];
-  root.traverse((o) => {
-    if (o === root) return;
-    if (/^col_/i.test(o.name || '')) return;   // коллайдеры — не подписи
-    const rule = objRule(o);
-    if (!rule) return;
-    /* если предок тоже подходит — не дублируем (группа + её меши) */
-    for (let p = o.parent; p && p !== root; p = p.parent) {
-      if (objRule(p)) return;
-    }
-    const box = new THREE.Box3().setFromObject(o);
-    if (box.isEmpty()) return;
-    hits.push({ rule, box, obj: o });
-  });
-
-  const count = {};
-  for (const h of hits.slice(0, CALLOUT_MAX)) {
-    count[h.rule.key] = (count[h.rule.key] || 0) + 1;
-    addCallout(h.box.getCenter(new THREE.Vector3()), calloutLabel(h.obj, h.rule, count[h.rule.key]));
-  }
-
-  /* 2) вручную из настроек */
-  for (const m of CALLOUTS_MANUAL) {
-    addCallout(new THREE.Vector3(m.x, m.y, m.z), m.text);
-  }
-
-  console.info('[walker] сносок: ' + calloutList.length +
-    ' (воздуховодов ' + (count.duct || 0) +
-    ', решёток ' + (count.grille || 0) +
-    ', оборудования ' + (count.equip || 0) + ')');
-
-  if (!hits.length) {
-    const names = [];
-    root.traverse((o) => { if (o !== root && o.name) names.push(o.name); });
-    console.warn('[walker] сносок нет: ни одно имя не подошло под правила. Имена в модели: ' +
-      (names.length ? names.slice(0, 120).join(' | ') : '(у объектов нет имён)'));
-  }
+function removeCallout(c) {
+  const i = calloutList.indexOf(c);
+  if (i < 0) return;
+  calloutList.splice(i, 1);
+  c.el.remove();
+  renumberCallouts();
+  console.info('[walker] сноска убрана, осталось: ' + calloutList.length);
 }
+
+function removeLastCallout() {
+  const c = calloutList[calloutList.length - 1];
+  if (c) removeCallout(c);
+}
+
+function clearCallouts() {
+  for (const c of calloutList) c.el.remove();
+  calloutList.length = 0;
+  console.info('[walker] сноски убраны все');
+}
+
+/* ── выбор объекта под курсором ── */
+
+const pickRay = new THREE.Raycaster();
+const _pickNdc = new THREE.Vector2();
+const _envCache = new WeakMap();
+
+/* «оболочка» — пол/потолок/стены: крупная плита, занимающая почти весь габарит
+   модели в двух направлениях и тонкая в третьем. В рентгене (стены полупрозрачные)
+   такие поверхности «протыкаем», чтобы сноска ставилась на объект за ними. */
+function isEnvelope(o) {
+  if (!modelBox) return false;
+  let b = _envCache.get(o);
+  if (!b) { b = new THREE.Box3().setFromObject(o); _envCache.set(o, b); }
+  const ms = modelBox.getSize(new THREE.Vector3());
+  const s  = b.getSize(new THREE.Vector3());
+  const spans = (s.x >= 0.8 * ms.x) + (s.y >= 0.8 * ms.y) + (s.z >= 0.8 * ms.z);
+  if (spans < 2) return false;
+  return Math.min(s.x / ms.x, s.y / ms.y, s.z / ms.z) < 0.15;
+}
+
+/* объект под точкой экрана; без координат — по центру (прицел в pointer lock) */
+function pickObjectAt(clientX, clientY) {
+  if (clientX === undefined) _pickNdc.set(0, 0);
+  else _pickNdc.set((clientX / innerWidth) * 2 - 1, -(clientY / innerHeight) * 2 + 1);
+  camera.updateMatrixWorld();
+  pickRay.setFromCamera(_pickNdc, camera);
+  const hits = pickRay.intersectObjects(colliders, false);
+  if (!hits.length) return null;
+  if (wallsTransparent) {
+    const inner = hits.find(h => !isEnvelope(h.object));
+    if (inner) return inner;
+  }
+  return hits[0];
+}
+
+function addCalloutAt(clientX, clientY) {
+  if (!ready || vrMode) return false;
+  const hit = pickObjectAt(clientX, clientY);
+  if (!hit) return false;
+  addCallout(hit.point, calloutText(hit.object, calloutList.length + 1));
+  return true;
+}
+
+/* ── отрисовка сносок поверх сцены ── */
 
 const _co = new THREE.Vector3();
 const _cp = new THREE.Vector3();
 const _cf = new THREE.Vector3();
 
 function updateCallouts() {
-  if (!calloutsOn || vrMode || !calloutList.length) return;
+  if (vrMode || !calloutList.length) return;
   const w = innerWidth, h = innerHeight;
   camera.getWorldPosition(_cp);
   camera.getWorldDirection(_cf);
@@ -699,7 +665,7 @@ function updateCallouts() {
     const el = c.el;
     _co.copy(c.pos).sub(_cp);
     const dist = _co.length();
-    if (dist < 0.05 || _co.dot(_cf) <= 0) { el.style.display = 'none'; continue; }  // за спиной
+    if (dist < 0.05 || _co.dot(_cf) <= 0) { el.style.display = 'none'; continue; }   // за спиной
     _co.copy(c.pos).project(camera);
     if (_co.z < -1 || _co.z > 1) { el.style.display = 'none'; continue; }
     const x = (_co.x * 0.5 + 0.5) * w;
@@ -712,14 +678,23 @@ function updateCallouts() {
   }
 }
 
-function setCallouts(on) {
-  calloutsOn = !!on;
-  document.body.classList.toggle('no-callouts', !calloutsOn);
-  $labelBtn.classList.toggle('act', calloutsOn);
-  $labelBtn.innerHTML = calloutsOn ? '🏷 Сноски: вкл' : '🏷 Сноски: выкл';
+/* ближайшая к точке экрана сноска (для удаления правой кнопкой) */
+function calloutNear(clientX, clientY, radius) {
+  camera.getWorldPosition(_cp);
+  camera.getWorldDirection(_cf);
+  let best = null, bestD = radius;
+  for (const c of calloutList) {
+    _co.copy(c.pos).sub(_cp);
+    if (_co.dot(_cf) <= 0) continue;
+    _co.copy(c.pos).project(camera);
+    if (_co.z < -1 || _co.z > 1) continue;
+    const x = (_co.x * 0.5 + 0.5) * innerWidth;
+    const y = (-_co.y * 0.5 + 0.5) * innerHeight;
+    const d = Math.hypot(x - clientX, y - clientY);
+    if (d < bestD) { bestD = d; best = c; }
+  }
+  return best;
 }
-
-$labelBtn.addEventListener('click', (e) => { e.stopPropagation(); setCallouts(!calloutsOn); });
 
 /* ═══════════════════════════ загрузка модели ═══════════════════════════ */
 
@@ -809,6 +784,7 @@ loader.load(MODEL, (gltf) => {
   /* --- пол и точка старта --- */
   {
     const wb = new THREE.Box3().setFromObject(root);
+    modelBox = wb.clone();
     const wc = wb.getCenter(new THREE.Vector3());
 
     /* верх модели — «потолок», по нему можно ходить */
@@ -849,13 +825,13 @@ loader.load(MODEL, (gltf) => {
     }
   }
 
-  buildCallouts(root);
+  /* старт — сразу в режиме полёта, камера над объектом */
+  setMode('fly');
 
   ready = true;
   $load.classList.add('hidden');
   $hint.classList.remove('hidden');
   $modeBtn.classList.add('on');
-  $labelBtn.classList.add('on');
   if (isTouch) $vrBtn.classList.add('on');
   if (isTouch) $gyroBtn.classList.add('on');
 
@@ -936,20 +912,64 @@ document.addEventListener('mousemove', (e) => {
   mdy += e.movementY;
 });
 
+let dragMoved = 0;
 canvas.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'touch' || document.pointerLockElement === canvas) return;
-  dragging = true; lastX = e.clientX; lastY = e.clientY;
+  dragging = true; lastX = e.clientX; lastY = e.clientY; dragMoved = 0;
 });
 addEventListener('pointerup', () => dragging = false);
 addEventListener('pointermove', (e) => {
   if (!dragging || e.pointerType === 'touch') return;
-  look(e.clientX - lastX, e.clientY - lastY, SENS_MOUSE);
+  const dx = e.clientX - lastX, dy = e.clientY - lastY;
+  dragMoved += Math.abs(dx) + Math.abs(dy);
+  look(dx, dy, SENS_MOUSE);
   lastX = e.clientX; lastY = e.clientY;
+});
+
+/* клик по объекту — поставить сноску; в pointer lock — по центру (прицел) */
+canvas.addEventListener('click', (e) => {
+  if (!ready || vrMode) return;
+  if (document.pointerLockElement === canvas) { addCalloutAt(); return; }
+  if (dragMoved > 6) { dragMoved = 0; return; }      // это было вращение обзора, не клик
+  addCalloutAt(e.clientX, e.clientY);
+});
+
+/* правая кнопка по сноске — убрать её */
+canvas.addEventListener('contextmenu', (e) => {
+  e.preventDefault();
+  if (!ready || vrMode || !calloutList.length) return;
+  const locked = document.pointerLockElement === canvas;
+  const c = calloutNear(locked ? innerWidth / 2 : e.clientX, locked ? innerHeight / 2 : e.clientY, locked ? 60 : 28);
+  if (c) removeCallout(c);
 });
 
 /* ═══════════════════════════ управление: касания ═══════════════════════════ */
 
 const lookT  = { id:null, x:0, y:0 };
+
+/* тап (короткое касание без сдвига) — поставить сноску на объект */
+const tap = { id:null, x:0, y:0, moved:0, t:0 };
+
+function tapStart(e) {
+  for (const t of e.changedTouches) {
+    if (tap.id === null) { tap.id = t.identifier; tap.x = t.clientX; tap.y = t.clientY; tap.moved = 0; tap.t = performance.now(); }
+  }
+}
+function tapMove(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier !== tap.id) continue;
+    tap.moved += Math.abs(t.clientX - tap.x) + Math.abs(t.clientY - tap.y);
+    tap.x = t.clientX; tap.y = t.clientY;
+  }
+}
+function tapEnd(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier !== tap.id) continue;
+    const wasTap = tap.moved < 12 && performance.now() - tap.t < 600;
+    tap.id = null;
+    if (wasTap) addCalloutAt(t.clientX, t.clientY);
+  }
+}
 
 canvas.addEventListener('touchstart', (e) => {
   if (vrMode) {
@@ -958,6 +978,7 @@ canvas.addEventListener('touchstart', (e) => {
     e.preventDefault();
     return;
   }
+  tapStart(e);
   if (gyroMode) { e.preventDefault(); return; }
   for (const t of e.changedTouches) {
     if (lookT.id === null) { lookT.id = t.identifier; lookT.x = t.clientX; lookT.y = t.clientY; }
@@ -966,7 +987,9 @@ canvas.addEventListener('touchstart', (e) => {
 }, { passive:false });
 
 canvas.addEventListener('touchmove', (e) => {
-  if (vrMode || gyroMode) { e.preventDefault(); return; }
+  if (vrMode) { e.preventDefault(); return; }
+  tapMove(e);
+  if (gyroMode) { e.preventDefault(); return; }
   for (const t of e.changedTouches) {
     if (t.identifier === lookT.id) {
       look(t.clientX - lookT.x, t.clientY - lookT.y, SENS_TOUCH);
@@ -986,6 +1009,7 @@ function endTouch(e) {
     }
     return;
   }
+  tapEnd(e);
   for (const t of e.changedTouches) {
     if (t.identifier === lookT.id) lookT.id = null;
   }
@@ -1223,7 +1247,8 @@ addEventListener('keydown', (e) => {
     lamp.visible = !lamp.visible;
     console.info('[walker] фонарик: ' + (lamp.visible ? 'вкл' : 'выкл'));
   }
-  if (e.code === 'KeyN') setCallouts(!calloutsOn);
+  if (e.code === 'KeyZ') removeLastCallout();
+  if (e.code === 'KeyX') clearCallouts();
 });
 addEventListener('keyup',  (e) => keys.delete(e.code));
 addEventListener('blur',   () => keys.clear());
