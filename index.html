@@ -526,6 +526,25 @@ function objRule(o) {
   return null;
 }
 
+/* имя объекта -> красивая подпись: 250x150 -> 250×150, d100 -> Ø100 */
+function prettyName(raw) {
+  let t = String(raw || '').trim();
+  t = t.replace(/(\d+)\s*[xх×]\s*(\d+)/gi, '$1×$2');
+  t = t.replace(/\bd\s*(\d+)/gi, 'Ø$1');
+  return t;
+}
+
+/* если в имени объекта есть подробности (размеры, марка, номер) — берём его,
+   иначе — общее название категории с порядковым номером */
+function calloutLabel(o, rule, n) {
+  const raw = String(o.name || '').trim();
+  if (raw) {
+    const pretty = prettyName(raw);
+    if (/\d/.test(pretty) || /[A-Za-z]{2,}/.test(pretty)) return pretty;
+  }
+  return rule.label + ' ' + n;
+}
+
 function addCallout(pos, text) {
   const el = document.createElement('div');
   el.className = 'callout';
@@ -552,13 +571,13 @@ function buildCallouts(root) {
     }
     const box = new THREE.Box3().setFromObject(o);
     if (box.isEmpty()) return;
-    hits.push({ rule, box });
+    hits.push({ rule, box, obj: o });
   });
 
   const count = {};
   for (const h of hits.slice(0, CALLOUT_MAX)) {
     count[h.rule.key] = (count[h.rule.key] || 0) + 1;
-    addCallout(h.box.getCenter(new THREE.Vector3()), h.rule.label + ' ' + count[h.rule.key]);
+    addCallout(h.box.getCenter(new THREE.Vector3()), calloutLabel(h.obj, h.rule, count[h.rule.key]));
   }
 
   /* 2) вручную из настроек */
