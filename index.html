@@ -200,7 +200,7 @@ const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый стик — идти</div><div>Правая половина экрана — обзор</div>`
+  ? `<div>Левый стик — идти</div><div>Правая половина экрана — обзор</div><div>Два пальца — высота камеры</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -609,12 +609,33 @@ const $knob  = document.getElementById('knob');
 const move   = { x:0, y:0, active:false, id:null };
 const lookT  = { id:null, x:0, y:0 };
 
+let eyeH  = EYE;    // высота глаз — меняется щипком двумя пальцами
+let pinch = null;   // { d0, h0 } — расстояние между пальцами и высота в начале щипка
+
+function touchDist(t) {
+  return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
+}
+
+function resetTouch() {
+  move.id = null; move.active = false; move.x = 0; move.y = 0;
+  $knob.style.transform = 'translate(0,0)';
+  $stick.classList.remove('on');
+  lookT.id = null;
+}
+
 function stickCenter() {
   const r = $stick.getBoundingClientRect();
   return { x:r.left + r.width/2, y:r.top + r.height/2, r:r.width/2 };
 }
 
 canvas.addEventListener('touchstart', (e) => {
+  if (e.touches.length >= 2) {
+    /* два пальца — щипок: тянем врозь — выше, сводим — ниже */
+    pinch = { d0: Math.max(touchDist(e.touches), 1), h0: eyeH };
+    resetTouch();
+    e.preventDefault();
+    return;
+  }
   for (const t of e.changedTouches) {
     if (t.clientX < innerWidth * 0.45 && move.id === null) {
       move.id = t.identifier; move.active = true;
@@ -627,6 +648,12 @@ canvas.addEventListener('touchstart', (e) => {
 }, { passive:false });
 
 canvas.addEventListener('touchmove', (e) => {
+  if (pinch && e.touches.length >= 2) {
+    const d = touchDist(e.touches);
+    eyeH = Math.max(0.35, Math.min(4.0, pinch.h0 * (d / pinch.d0)));
+    e.preventDefault();
+    return;
+  }
   for (const t of e.changedTouches) {
     if (t.identifier === move.id) {
       const c = stickCenter();
@@ -644,6 +671,7 @@ canvas.addEventListener('touchmove', (e) => {
 }, { passive:false });
 
 function endTouch(e) {
+  if (e.touches.length < 2) pinch = null;
   for (const t of e.changedTouches) {
     if (t.identifier === move.id) {
       move.id = null; move.active = false; move.x = 0; move.y = 0;
@@ -788,7 +816,7 @@ renderer.setAnimationLoop(() => {
       if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
     }
 
-    camera.position.set(feet.x, feet.y + EYE, feet.z);
+    camera.position.set(feet.x, feet.y + eyeH, feet.z);
     camera.rotation.set(pitchS, yawS, 0);
   }
 
@@ -799,7 +827,8 @@ renderer.setAnimationLoop(() => {
       `<b>FPS</b> ${fps} &nbsp; <b>X</b> ${feet.x.toFixed(1)} ` +
       `<b>Y</b> ${feet.y.toFixed(1)} <b>Z</b> ${feet.z.toFixed(1)}` +
       (floorFound ? '' : ' &nbsp; <b>пол:</b> нет') +
-      ` &nbsp; <b>камера:</b> ${ceilingMode ? 'потолок' : 'пол'}`;
+      ` &nbsp; <b>камера:</b> ${ceilingMode ? 'потолок' : 'пол'}` +
+      ` &nbsp; <b>высота</b> ${eyeH.toFixed(2)}`;
   }
 });
 
