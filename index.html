@@ -570,7 +570,7 @@ function prettyName(raw) {
 const OBJECT_TYPES = {
   'mesh_61_213': 'duct',
 };
-const TYPE_LABEL = { duct: 'Воздуховод' };
+const TYPE_LABEL = { duct: 'Воздуховод', grille: 'Решётка' };
 
 function normMeshName(s) {
   return String(s || '').trim().toLowerCase();
@@ -663,30 +663,71 @@ function meshWorldSize(o) {
   return [Math.abs(_formSize.x * _formScale.x), Math.abs(_formSize.y * _formScale.y), Math.abs(_formSize.z * _formScale.z)];
 }
 
-function ductShape(o) {
+/* размеры меша по возрастанию: [a, b, c], a ≤ b ≤ c */
+function meshSizeSorted(o) {
   const sz = meshWorldSize(o);
-  if (!sz) return null;
-  const [a, b, c] = sz.slice().sort((x, y) => x - y);   // a ≤ b ≤ c
-  if (!(a > 0) || !(c > 0)) return null;
-  if (c < 0.5) return null;                 // короче полуметра
-  if (c < 2 * b) return null;               // не вытянут: коробка, а не труба
-  if (b > 0.6) return null;                 // сечение больше 60 см — не воздуховод
-  if (a < 0.02 || b / a > 6) return null;   // лист/панель, а не короб
+  return sz ? sz.slice().sort((x, y) => x - y) : null;
+}
+
+/* воздуховод: вытянутый короб. Пороги мягкие, чтобы ловить и крупные
+   прямоугольные воздуховоды (до 1200 мм по сечению), и короткие отрезки. */
+function ductShape(o) {
+  const s = meshSizeSorted(o);
+  if (!s) return null;
+  const [a, b, c] = s;
+  if (!(c > 0)) return null;
+  if (c < 0.35) return null;                // короче 35 см — не отрезок воздуховода
+  if (c < 1.4 * b) return null;             // не вытянут: коробка, а не труба
+  if (b > 1.2) return null;                 // сечение больше 1,2 м — не воздуховод
+  if (a < 0.01 || b / a > 8) return null;   // лист/панель, а не короб
   return { a, b, c };
+}
+
+/* решётка: плоская пластина (тонкая, а два других размера соразмерны),
+   размером примерно от 8 см и до ~1,3 м — ставят на потолке или в стене. */
+function grilleShape(o) {
+  const s = meshSizeSorted(o);
+  if (!s) return null;
+  const [a, b, c] = s;
+  if (!(c > 0)) return null;
+  if (a > 0.12) return null;                // толще 12 см — не пластина
+  if (a > 0.3 * b) return null;             // не плоская (кубик, брусок)
+  if (b < 0.08) return null;                // слишком узкая полоска
+  if (c > 1.3) return null;                 // крупная плита/окно — не решётка
+  if (c > 3 * b) return null;               // вытянутая полоса — не решётка
+  if (b * c < 0.02 || b * c > 1.2) return null;   // площадь
+  return { a, b, c };
+}
+
+/* тип объекта «по форме»: 'duct' | 'grille' | null */
+function shapeKind(o) {
+  if (ductShape(o)) return 'duct';
+  if (grilleShape(o)) return 'grille';
+  return null;
+}
+
+/* размер лицевой стороны решётки: «600×300» */
+function grilleSize(o) {
+  const s = grilleShape(o);
+  if (!s) return null;
+  return Math.round(s.c * 1000) + '×' + Math.round(s.b * 1000);
 }
 
 /* подпись сноски: тип объекта (по имени или по форме), иначе имя объекта модели,
    если оно осмысленное, иначе «Объект N» */
 function calloutText(obj, n) {
   let type = objectType(obj);
-  if (!type && ductShape(obj)) type = 'duct';           // имя не помогло — смотрим на форму
-  if (type) {
-    const sec = type === 'duct' ? ductSection(obj) : null;
-    return TYPE_LABEL[type] + (sec ? ' ' + sec : '');
-  }
   const raw = String((obj && obj.name) || '').trim();
   const junk = /^(mesh|object|node|primitive|cube|plane|box|sphere|cylinder|group|scene|geometry|buffer|empty|line|circle|grid)(?=$|[\s_.\d-])/i;
-  if (raw && !junk.test(raw) && /[A-Za-zА-Яа-яЁё]/.test(raw)) return prettyName(raw);
+  const hasName = raw && !junk.test(raw) && /[A-Za-zА-Яа-яЁё]/.test(raw);
+
+  /* имя осмысленное — верим имени (радиатор, шкаф и т. п. не должны стать воздуховодом) */
+  if (!type && !hasName) type = shapeKind(obj);
+  if (type) {
+    const sec = type === 'duct' ? ductSection(obj) : (type === 'grille' ? grilleSize(obj) : null);
+    return TYPE_LABEL[type] + (sec ? ' ' + sec : '');
+  }
+  if (hasName) return prettyName(raw);
   logUnrecognized(obj);
   return 'Объект ' + n;
 }
@@ -735,7 +776,7 @@ function clearCallouts() {
 /* ── авто-сноски: при загрузке сами ставим сноски на воздуховоды ── */
 
 const AUTO_CALLOUTS = true;   // ставить сноски на воздуховоды сразу при загрузке модели
-const AUTO_MAX = 40;          // больше сносок не ставить
+const AUTO_MAX = 80;          // больше сносок не ставить
 const AUTO_MIN_Y = 0.5;       // доля высоты модели: воздуховоды — в верхней половине
 
 function buildDuctCallouts(root) {
@@ -747,25 +788,53 @@ function buildDuctCallouts(root) {
   root.traverse((o) => {
     if (!o.isMesh || o.visible === false) return;
     if (/^col_/i.test(o.name || '')) return;
-    const shape = ductShape(o);
-    if (!shape) return;
+    const kind = shapeKind(o);
+    if (!kind) return;
     const box = new THREE.Box3().setFromObject(o);
     if (box.isEmpty()) return;
     const pos = box.getCenter(new THREE.Vector3());
     if (pos.y < minY) return;                 // внизу — вряд ли воздуховод (радиатор, труба)
-    found.push({ o, pos, len: shape.c });
+    const s = meshSizeSorted(o);
+    found.push({ o, pos, len: kind === 'duct' ? s[2] : Math.max(s[1], s[2]), kind });
   });
 
   found.sort((x, y) => y.len - x.len);        // сначала длинные
-  let n = 0;
+  let nDuct = 0, nGrille = 0;
   for (const f of found) {
     if (calloutList.length >= AUTO_MAX) break;
-    if (calloutList.some(c => c.pos.distanceTo(f.pos) < 0.3)) continue;   // рядом уже есть сноска
+    /* рядом уже есть сноска — не дублируем (соседние отрезки одного воздуховода) */
+    const minDist = Math.max(0.35, 0.4 * f.len);
+    if (calloutList.some(c => c.pos.distanceTo(f.pos) < minDist)) continue;
     addCallout(f.pos, calloutText(f.o, calloutList.length + 1));
-    n++;
+    if (f.kind === 'duct') nDuct++; else nGrille++;
   }
-  console.info(`[walker] авто-сноски на воздуховодах: ${n} (мешей-кандидатов: ${found.length})`);
+  console.info(`[walker] авто-сноски: ${nDuct} на воздуховодах, ${nGrille} на решётках ` +
+               `(мешей-кандидатов: ${found.length})`);
 }
+
+/* диагностика: набрать в консоли walkerDump() — таблица мешей с размерами
+   и тем, как они распознаны. Пригодится, если снова что-то не подписано. */
+window.walkerDump = function (limit = 120) {
+  const rows = [];
+  if (!scene) return rows;
+  scene.traverse((o) => {
+    if (!o.isMesh) return;
+    const s = meshSizeSorted(o);
+    if (!s) return;
+    const box = new THREE.Box3().setFromObject(o);
+    if (box.isEmpty()) return;
+    const c = box.getCenter(new THREE.Vector3());
+    rows.push({
+      name: (o.name || '') + (o.parent && o.parent.name ? ' ← ' + o.parent.name : ''),
+      kind: shapeKind(o) || (objectType(o) || ''),
+      a_mm: Math.round(s[0] * 1000), b_mm: Math.round(s[1] * 1000), c_mm: Math.round(s[2] * 1000),
+      x: +c.x.toFixed(2), y: +c.y.toFixed(2), z: +c.z.toFixed(2),
+    });
+  });
+  rows.sort((p, q) => q.c_mm - p.c_mm);
+  console.table(rows.slice(0, limit));
+  return rows;
+};
 
 /* ── выбор объекта под курсором ── */
 
