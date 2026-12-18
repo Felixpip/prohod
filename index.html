@@ -696,6 +696,25 @@ function stickSetup(s) {
 }
 stickSetup(stickMove);
 stickSetup(stickLook);
+/* ═══════════════════════════ клавиатура ═══════════════════════════ */
+
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  if (e.code === 'KeyR') { feet.copy(mode === 'fly' ? flyStart : spawn); vy = 0; }
+  if (e.code === 'KeyC') cycleMode();
+  if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
+  if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
+  if (e.code === 'KeyT') {
+    applyXray(!wallsTransparent);
+    console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
+  }
+  if (e.code === 'KeyL') {
+    lamp.visible = !lamp.visible;
+    console.info('[walker] фонарик: ' + (lamp.visible ? 'вкл' : 'выкл'));
+  }
+});
 addEventListener('keyup',  (e) => keys.delete(e.code));
 addEventListener('blur',   () => keys.clear());
 
