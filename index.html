@@ -73,6 +73,15 @@
           background:rgba(255,255,255,.86); color:var(--fg);
           font:13px/1.2 inherit; backdrop-filter:blur(4px); }
   #vrBtn.on{ display:block; }
+  #gyroBtn{ position:fixed; right:14px; top:112px; z-index:12; display:none;
+            padding:11px 16px; border-radius:10px; cursor:pointer;
+            border:1px solid rgba(0,0,0,.18);
+            background:rgba(255,255,255,.86); color:var(--fg);
+            font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+  #gyroBtn.on{ display:block; }
+  #gyroBtn.act{ border-color:var(--acc); color:var(--acc); }
+  body.vr #gyroBtn{ display:none !important; }
+  body.gyro #lookpad{ display:none; }
   body.vr #vrBtn, body.vr #modeBtn, body.vr .stick, body.vr #hud, body.vr #dot{ display:none !important; }
   #vrMsg{ position:fixed; inset:0; z-index:15; display:none; pointer-events:none; }
   body.vr #vrMsg{ display:flex; }
@@ -94,6 +103,7 @@
 <div id="warn"></div>
 <button id="modeBtn">Камера: <b>пол</b></button>
 <button id="vrBtn">🥽 VR</button>
+<button id="gyroBtn">📱 Гироскоп</button>
 <div id="vrMsg"><div><span></span></div><div><span></span></div></div>
 <button id="vrExit" aria-label="Выйти из VR">✕</button>
 <div id="pad" class="stick"><div class="knob"></div></div>
@@ -226,8 +236,8 @@ let wallsTransparent = true;
 let vrMode = false;        // стерео-режим для телефона (картонный шлем)
 let vrWalking = false;     // идём ли сейчас (тап по экрану)
 let vrCalibrated = false;
+let gyroMode = false;      // обзор поворотом телефона (без стерео)
 let vrYawOffset = 0;
-let vrTap = null;
 const VR_IPD = 0.064;      // расстояние между глазами, м
 let doorMeshesRef = [];   // дверные полотна — сквозь них можно пройти
 
@@ -240,11 +250,12 @@ const $err  = document.getElementById('err');
 const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
 const $vrBtn  = document.getElementById('vrBtn');
+const $gyroBtn = document.getElementById('gyroBtn');
 const $vrExit = document.getElementById('vrExit');
 const $vrMsg  = document.getElementById('vrMsg');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка VR — стерео-режим</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка VR — стерео-режим</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -577,6 +588,7 @@ loader.load(MODEL, (gltf) => {
   $hint.classList.remove('hidden');
   $modeBtn.classList.add('on');
   if (isTouch) $vrBtn.classList.add('on');
+  if (isTouch) $gyroBtn.classList.add('on');
 
   const b = new THREE.Box3().setFromObject(root);
   const s = b.getSize(new THREE.Vector3());
@@ -672,12 +684,12 @@ const lookT  = { id:null, x:0, y:0 };
 
 canvas.addEventListener('touchstart', (e) => {
   if (vrMode) {
-    /* в VR тап по экрану — старт/стоп шага */
-    const t = e.changedTouches[0];
-    if (t) vrTap = { id: t.identifier, x: t.clientX, y: t.clientY, time: performance.now() };
+    /* в VR идём, пока палец держится на экране */
+    if (!vrWalking) { vrWalking = true; vrMsg('Идём…', 0); }
     e.preventDefault();
     return;
   }
+  if (gyroMode) { e.preventDefault(); return; }
   for (const t of e.changedTouches) {
     if (lookT.id === null) { lookT.id = t.identifier; lookT.x = t.clientX; lookT.y = t.clientY; }
   }
@@ -685,7 +697,7 @@ canvas.addEventListener('touchstart', (e) => {
 }, { passive:false });
 
 canvas.addEventListener('touchmove', (e) => {
-  if (vrMode) { e.preventDefault(); return; }
+  if (vrMode || gyroMode) { e.preventDefault(); return; }
   for (const t of e.changedTouches) {
     if (t.identifier === lookT.id) {
       look(t.clientX - lookT.x, t.clientY - lookT.y, SENS_TOUCH);
@@ -697,14 +709,11 @@ canvas.addEventListener('touchmove', (e) => {
 
 function endTouch(e) {
   if (vrMode) {
-    if (vrTap) {
-      for (const t of e.changedTouches) {
-        if (t.identifier !== vrTap.id) continue;
-        const dist = Math.hypot(t.clientX - vrTap.x, t.clientY - vrTap.y);
-        const dur  = performance.now() - vrTap.time;
-        vrTap = null;
-        if (dist < 30 && dur < 600) toggleVrWalk();
-      }
+    /* все пальцы подняты — остановились */
+    if (e.touches.length === 0 && vrWalking) {
+      vrWalking = false;
+      vrMsg('Стоим. Держите палец — идти', 1400);
+      console.info('[walker] VR: стоп');
     }
     return;
   }
@@ -795,14 +804,9 @@ function vrMsg(text, ms = 2200) {
   if (ms > 0) vrMsgTimer = setTimeout(() => spans.forEach(s => s.classList.remove('show')), ms);
 }
 
-function toggleVrWalk() {
-  vrWalking = !vrWalking;
-  vrMsg(vrWalking ? 'Идём… тап — стоп' : 'Стоим. Тап — идти', 1400);
-  console.info('[walker] VR: ' + (vrWalking ? 'идём' : 'стоп'));
-}
-
 async function enterVR() {
   if (!ready || vrMode) return;
+  if (gyroMode) exitGyro();
 
   /* полный экран и поворот — пока есть жест пользователя */
   try {
@@ -839,7 +843,7 @@ async function enterVR() {
   stickLook.id = null; stickLook.x = 0; stickLook.y = 0; stickLook.knob.style.transform = 'translate(0,0)';
   lookT.id = null;
 
-  vrMsg('Тап по экрану — идти. Ещё раз — стоп.', 3500);
+  vrMsg('Держите палец на экране — идти. Отпустили — стоп.', 3500);
   console.info('[walker] VR включён');
 }
 
@@ -886,6 +890,45 @@ function renderVR() {
   renderer.setScissorTest(false);
   renderer.setViewport(0, 0, w, h);
 }
+
+/* ── гироскопный обзор: камера поворачивается за телефоном, картинка одна ── */
+async function enterGyro() {
+  if (!ready || gyroMode) return;
+  if (vrMode) exitVR();
+
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      await DeviceOrientationEvent.requestPermission();
+    }
+  } catch (e) {}
+
+  addEventListener('deviceorientation', onDeviceOrientation);
+
+  gyroMode = true;
+  vrCalibrated = false;
+  vrDev.got = false;
+  lookT.id = null;
+  document.body.classList.add('gyro');
+  $gyroBtn.classList.add('act');
+  $gyroBtn.innerHTML = '📱 Гиро: вкл';
+  console.info('[walker] гироскоп: вкл');
+}
+
+function exitGyro() {
+  if (!gyroMode) return;
+  gyroMode = false;
+  document.body.classList.remove('gyro');
+  $gyroBtn.classList.remove('act');
+  $gyroBtn.innerHTML = '📱 Гироскоп';
+  removeEventListener('deviceorientation', onDeviceOrientation);
+  console.info('[walker] гироскоп: выкл');
+}
+
+$gyroBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (gyroMode) exitGyro(); else enterGyro();
+});
 
 $vrBtn.addEventListener('click', (e) => { e.stopPropagation(); enterVR(); });
 $vrExit.addEventListener('click', (e) => { e.stopPropagation(); exitVR(); });
@@ -978,7 +1021,7 @@ renderer.setAnimationLoop(() => {
   const stickAny = stickMove.id !== null || stickLook.id !== null;
 
   /* VR: ориентацию головы берём с гироскопа */
-  if (vrMode && vrDev.got) {
+  if ((vrMode || gyroMode) && vrDev.got) {
     gyroQuat(_vrGyro);
     if (!vrCalibrated) {
       _vrEuler.setFromQuaternion(_vrGyro, 'YXZ');
@@ -988,10 +1031,10 @@ renderer.setAnimationLoop(() => {
     _vrHead.setFromAxisAngle(_vrY, vrYawOffset).multiply(_vrGyro);
     _vrFwd.set(0, 0, -1).applyQuaternion(_vrHead);
     yaw   = yawS = Math.atan2(-_vrFwd.x, -_vrFwd.z);
-    pitch = pitchS = Math.asin(Math.max(-1, Math.min(1, _vrFwd.y)));
+    pitch = pitchS = Math.max(-1.45, Math.min(1.45, Math.asin(Math.max(-1, Math.min(1, _vrFwd.y)))));
   }
 
-  if (ready && (locked || isTouch || stickAny || vrMode)) {
+  if (ready && (locked || isTouch || stickAny || vrMode || gyroMode)) {
     let fwd = 0, str = 0;
     if (has('KeyW','ArrowUp'))    fwd += 1;
     if (has('KeyS','ArrowDown'))  fwd -= 1;
