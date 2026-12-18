@@ -119,6 +119,7 @@ const WALK       = 2.2;     // м/с
 const RUN        = 4.5;
 const GRAVITY    = 9.8;
 const JUMP       = 3.4;
+const FLY_SPEED  = 3.0;     // м/с — скорость полёта
 const SENS_MOUSE = 0.0022;
 const SENS_TOUCH = 0.0040;
 
@@ -185,7 +186,10 @@ let floorBase = null;   // уровень пола — ниже падать н�
 let floorLevel = 0;     // ровный пол: одна высота на всё помещение
 let ceilingY = null;    // верх модели — уровень «потолка»
 let ceilB = null;       // границы крыши {minX,maxX,minZ,maxZ}
-let ceilingMode = false; // true — камера на потолке
+let flyB = null;        // границы полёта {minX,maxX,minZ,maxZ,minY,maxY}
+let flyStart = null;    // откуда начинается полёт
+let mode = 'floor';     // 'floor' | 'ceiling' | 'fly'
+const MODE_NAMES = { floor: 'пол', ceiling: 'потолок', fly: 'полёт' };
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
 let doorMeshesRef = [];   // дверные полотна — сквозь них можно пройти
@@ -200,12 +204,12 @@ const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый стик — идти</div><div>Правая половина экрана — обзор</div><div>Два пальца — высота камеры</div>`
+  ? `<div>Левый стик — идти</div><div>Правая половина экрана — обзор</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
-     <div><kbd>Space</kbd> прыжок</div>
-     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> пол/потолок &nbsp; <kbd>Esc</kbd> выйти</div>`;
+     <div><kbd>Space</kbd> прыжок &nbsp; <kbd>Q</kbd> вниз (в полёте)</div>
+     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> режим камеры &nbsp; <kbd>Esc</kbd> выйти</div>`;
 
 const draco = new DRACOLoader()
   .setDecoderPath('https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/');
@@ -368,20 +372,33 @@ function applyXray(on) {
 }
 
 /* Переключение «камера на полу / камера на потолке». */
-function setCeilingMode(on) {
-  if (on && ceilingY === null) return;
-  ceilingMode = !!on;
+function setMode(m) {
+  if (m === 'ceiling' && ceilingY === null) return;
+  if (m === 'fly' && flyB === null) return;
+
+  mode = m;
   vy = 0;
-  if (ceilingMode) {
+
+  if (m === 'ceiling') {
     /* ставим на крышу, не выходя за её границы */
     feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x));
     feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z));
     feet.y = ceilingY;
+  } else if (m === 'fly') {
+    /* поднимаем над объектом и смотрим вниз */
+    feet.copy(flyStart);
+    pitch = -0.35;
   } else {
     feet.copy(spawn);
   }
-  $modeBtn.innerHTML = 'Камера: <b>' + (ceilingMode ? 'потолок' : 'пол') + '</b>';
-  console.info('[walker] камера: ' + (ceilingMode ? 'потолок' : 'пол'));
+
+  $modeBtn.innerHTML = 'Камера: <b>' + MODE_NAMES[mode] + '</b>';
+  console.info('[walker] камера: ' + MODE_NAMES[mode]);
+}
+
+function cycleMode() {
+  const next = mode === 'floor' ? 'ceiling' : (mode === 'ceiling' ? 'fly' : 'floor');
+  setMode(next);
 }
 
 /* ═══════════════════════════ загрузка модели ═══════════════════════════ */
@@ -484,6 +501,12 @@ loader.load(MODEL, (gltf) => {
     ceilB = { minX: wb.min.x + 0.08, maxX: wb.max.x - 0.08,
               minZ: wb.min.z + 0.08, maxZ: wb.max.z - 0.08 };
 
+    /* полёт: над объектом, с запасом в стороны и вверх */
+    flyB = { minX: wb.min.x - 3, maxX: wb.max.x + 3,
+             minZ: wb.min.z - 3, maxZ: wb.max.z + 3,
+             minY: wb.min.y + 0.2, maxY: wb.max.y + 15 };
+    flyStart = new THREE.Vector3(wc.x, wb.max.y + 1.2, wc.z);
+
     /* Есть ли в модели настоящая поверхность пола у самого низа? */
     let hasFloor = false;
     for (const [fx, fz] of [[0.5,0.5],[0.25,0.25],[0.75,0.75],[0.25,0.75],[0.75,0.25],[0.5,0.2],[0.5,0.8]]) {
@@ -575,7 +598,7 @@ $hint.addEventListener('click', () => {
 });
 $modeBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  setCeilingMode(!ceilingMode);
+  cycleMode();
 });
 
 document.addEventListener('pointerlockchange', () => {
@@ -609,33 +632,12 @@ const $knob  = document.getElementById('knob');
 const move   = { x:0, y:0, active:false, id:null };
 const lookT  = { id:null, x:0, y:0 };
 
-let eyeH  = EYE;    // высота глаз — меняется щипком двумя пальцами
-let pinch = null;   // { d0, h0 } — расстояние между пальцами и высота в начале щипка
-
-function touchDist(t) {
-  return Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY);
-}
-
-function resetTouch() {
-  move.id = null; move.active = false; move.x = 0; move.y = 0;
-  $knob.style.transform = 'translate(0,0)';
-  $stick.classList.remove('on');
-  lookT.id = null;
-}
-
 function stickCenter() {
   const r = $stick.getBoundingClientRect();
   return { x:r.left + r.width/2, y:r.top + r.height/2, r:r.width/2 };
 }
 
 canvas.addEventListener('touchstart', (e) => {
-  if (e.touches.length >= 2) {
-    /* два пальца — щипок: тянем врозь — выше, сводим — ниже */
-    pinch = { d0: Math.max(touchDist(e.touches), 1), h0: eyeH };
-    resetTouch();
-    e.preventDefault();
-    return;
-  }
   for (const t of e.changedTouches) {
     if (t.clientX < innerWidth * 0.45 && move.id === null) {
       move.id = t.identifier; move.active = true;
@@ -648,12 +650,6 @@ canvas.addEventListener('touchstart', (e) => {
 }, { passive:false });
 
 canvas.addEventListener('touchmove', (e) => {
-  if (pinch && e.touches.length >= 2) {
-    const d = touchDist(e.touches);
-    eyeH = Math.max(0.35, Math.min(4.0, pinch.h0 * (d / pinch.d0)));
-    e.preventDefault();
-    return;
-  }
   for (const t of e.changedTouches) {
     if (t.identifier === move.id) {
       const c = stickCenter();
@@ -671,7 +667,6 @@ canvas.addEventListener('touchmove', (e) => {
 }, { passive:false });
 
 function endTouch(e) {
-  if (e.touches.length < 2) pinch = null;
   for (const t of e.changedTouches) {
     if (t.identifier === move.id) {
       move.id = null; move.active = false; move.x = 0; move.y = 0;
@@ -690,8 +685,8 @@ const keys = new Set();
 addEventListener('keydown', (e) => {
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
-  if (e.code === 'KeyR') { feet.copy(spawn); vy = 0; }
-  if (e.code === 'KeyC') setCeilingMode(!ceilingMode);
+  if (e.code === 'KeyR') { feet.copy(mode === 'fly' ? flyStart : spawn); vy = 0; }
+  if (e.code === 'KeyC') cycleMode();
   if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
   if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
   if (e.code === 'KeyT') {
@@ -778,12 +773,33 @@ renderer.setAnimationLoop(() => {
     const mag = Math.hypot(fwd, str);
     if (mag > 1) { fwd /= mag; str /= mag; }
 
-    if (mag > 0.08) {
-      const spd = (has('ShiftLeft','ShiftRight') ? RUN : WALK) * dt;
+    if (mode === 'fly') {
+      /* ПОЛЁТ: летим куда смотрим, без гравитации и без столкновений */
+      const spd = (has('ShiftLeft','ShiftRight') ? RUN : FLY_SPEED) * dt;
+      const cp = Math.cos(pitchS), sp = Math.sin(pitchS);
+      const fx = -Math.sin(yawS) * cp, fz = -Math.cos(yawS) * cp;
+      const rx =  Math.cos(yawS),      rz = -Math.sin(yawS);
+
+      feet.x += (fx * fwd + rx * str) * spd;
+      feet.y +=  sp * fwd * spd;
+      feet.z += (fz * fwd + rz * str) * spd;
+
+      if (has('Space')) feet.y += spd;                  // вверх
+      if (has('KeyQ'))  feet.y -= spd;                  // вниз
+
+      /* не улетаем в бесконечность */
+      feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x));
+      feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z));
+      feet.y = Math.max(flyB.minY, Math.min(flyB.maxY, feet.y));
+      vy = 0;
+      onGround = false;
+
+    } else if (mag > 0.08) {
+      const spd = (has('ShiftLeft','ShiftRight') ? RUN : WALK) * Math.min(mag, 1) * dt;
       const s = Math.sin(yawS), c = Math.cos(yawS);
       const dx = (-s * fwd + c * str) * spd;
       const dz = (-c * fwd - s * str) * spd;
-      if (ceilingMode) {
+      if (mode === 'ceiling') {
         /* на потолке: ходим по крыше, за её край не пускаем */
         feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x + dx));
         feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z + dz));
@@ -793,12 +809,11 @@ renderer.setAnimationLoop(() => {
       }
     }
 
-    if (ceilingMode) {
-      /* на потолке: высота зафиксирована, гравитации нет */
+    if (mode === 'ceiling') {
       feet.y = ceilingY;
       vy = 0;
       onGround = false;
-    } else {
+    } else if (mode === 'floor') {
       const fl = floorY();
       onGround = fl !== null && feet.y - fl < 0.06;
 
@@ -809,14 +824,14 @@ renderer.setAnimationLoop(() => {
 
       if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
       else if (fl === null && floorBase !== null && feet.y < floorBase) {
-        feet.y = floorBase; vy = 0; onGround = true;   // страховка от провала
+        feet.y = floorBase; vy = 0; onGround = true;
       }
 
       /* выпал из мира — вернуть на старт */
       if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
     }
 
-    camera.position.set(feet.x, feet.y + eyeH, feet.z);
+    camera.position.set(feet.x, feet.y + EYE, feet.z);
     camera.rotation.set(pitchS, yawS, 0);
   }
 
@@ -827,8 +842,7 @@ renderer.setAnimationLoop(() => {
       `<b>FPS</b> ${fps} &nbsp; <b>X</b> ${feet.x.toFixed(1)} ` +
       `<b>Y</b> ${feet.y.toFixed(1)} <b>Z</b> ${feet.z.toFixed(1)}` +
       (floorFound ? '' : ' &nbsp; <b>пол:</b> нет') +
-      ` &nbsp; <b>камера:</b> ${ceilingMode ? 'потолок' : 'пол'}` +
-      ` &nbsp; <b>высота</b> ${eyeH.toFixed(2)}`;
+      ` &nbsp; <b>камера:</b> ${MODE_NAMES[mode]}`;
   }
 });
 
