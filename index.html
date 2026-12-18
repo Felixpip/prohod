@@ -558,10 +558,63 @@ function prettyName(raw) {
     .replace(/\bd\s*(\d+)/gi, 'Ø$1');
 }
 
-/* подпись сноски: имя объекта модели, если оно осмысленное, иначе «Сноска N» */
+/* ── тип объекта по имени меша ──
+   Воздуховоды в модели называются mesh_61_213 (у копий из Blender бывает суффикс .001).
+   Сноска по такому объекту показывает тип, а не имя меша: «Воздуховод 250×150» или
+   «Воздуховод Ø100» — сечение считается по габариту самого меша.
+   Другие типы объектов добавляйте сюда же: 'имя_меша': 'duct'. */
+const OBJECT_TYPES = {
+  'mesh_61_213': 'duct',
+};
+const TYPE_LABEL = { duct: 'Воздуховод' };
+
+function normMeshName(s) {
+  return String(s || '').trim().toLowerCase().replace(/\.\d+$/, '');
+}
+
+/* тип объекта: смотрим имя узла, имя его геометрии и имена родителей */
+function objectType(o) {
+  for (let x = o; x; x = x.parent) {
+    let t = OBJECT_TYPES[normMeshName(x.name)];
+    if (t) return t;
+    if (x.geometry) {
+      t = OBJECT_TYPES[normMeshName(x.geometry.name)];
+      if (t) return t;
+    }
+  }
+  return null;
+}
+
+/* сечение воздуховода по габариту меша в его собственных осях (с учётом масштаба):
+   самый длинный размер — вдоль потока, два других — сечение.
+   Возвращает «250×150», «Ø100» или null, если геометрия на воздуховод не похожа. */
+const _dimSize = new THREE.Vector3(), _dimScale = new THREE.Vector3();
+function ductSection(o) {
+  const g = o.geometry;
+  if (!g) return null;
+  if (!g.boundingBox) g.computeBoundingBox();
+  g.boundingBox.getSize(_dimSize);
+  o.getWorldScale(_dimScale);
+  const d = [Math.abs(_dimSize.x * _dimScale.x), Math.abs(_dimSize.y * _dimScale.y), Math.abs(_dimSize.z * _dimScale.z)]
+    .sort((a, b) => a - b);
+  const [a, b, c] = d;
+  if (!(c > 0) || c < b * 1.3) return null;             // не вытянутый — не воздуховод
+  const A = Math.round(a * 1000), B = Math.round(b * 1000);
+  if (A < 40 || B > 1600) return null;                  // сечение не похоже на воздуховод
+  if (Math.abs(B - A) <= Math.max(3, B * 0.03)) return 'Ø' + Math.round((A + B) / 2);   // почти квадрат — круглый
+  return B + '×' + A;                                   // больший размер первым: 250×150
+}
+
+/* подпись сноски: тип объекта, если он распознан, иначе имя объекта модели,
+   если оно осмысленное, иначе «Сноска N» */
 function calloutText(obj, n) {
+  const type = objectType(obj);
+  if (type) {
+    const sec = type === 'duct' ? ductSection(obj) : null;
+    return TYPE_LABEL[type] + (sec ? ' ' + sec : '');
+  }
   const raw = String((obj && obj.name) || '').trim();
-  const junk = /^(mesh|object|node|primitive|cube|plane|box|sphere|cylinder|group|scene|geometry|buffer|empty|line|circle|grid)\b/i;
+  const junk = /^(mesh|object|node|primitive|cube|plane|box|sphere|cylinder|group|scene|geometry|buffer|empty|line|circle|grid)(?=$|[\s_.\d-])/i;
   if (raw && !junk.test(raw) && /[A-Za-zА-Яа-яЁё]/.test(raw)) return prettyName(raw);
   return 'Сноска ' + n;
 }
