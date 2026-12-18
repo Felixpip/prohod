@@ -106,7 +106,7 @@ import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
 
 const MODEL      = 'room.glb';
 const EYE        = 1.62;    // высота глаз, м
-const RADIUS     = 0.30;    // радиус игрока, м
+const RADIUS     = 0.22;    // радиус игрока, м
 const WALK       = 2.2;     // м/с
 const RUN        = 4.5;
 const GRAVITY    = 9.8;
@@ -126,7 +126,7 @@ renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.35;
+renderer.toneMappingExposure = 15;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
@@ -139,30 +139,44 @@ camera.rotation.order = 'YXZ';
 /* Свет. Помещения из Компаса приходят без источников света, а glTF их
    всё равно не переносит — поэтому светим из кода.
    Яркость можно менять клавишами [ и ] — крутится общая экспозиция. */
-const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa0ab, 2.6);
+const hemi = new THREE.HemisphereLight(0xffffff, 0xc2c8d4, 5.5);
 scene.add(hemi);
-scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+scene.add(new THREE.AmbientLight(0xffffff, 3.5));
 
-const key = new THREE.DirectionalLight(0xffffff, 2.2);
+const key = new THREE.DirectionalLight(0xffffff, 4.0);
 key.position.set(6, 12, 8);
 scene.add(key);
-const key2 = new THREE.DirectionalLight(0xffffff, 1.4);
+const key2 = new THREE.DirectionalLight(0xffffff, 3.0);
 key2.position.set(-7, 10, -6);
 scene.add(key2);
-const fill = new THREE.DirectionalLight(0xdfe6ff, 1.0);
+const fill = new THREE.DirectionalLight(0xdfe6ff, 2.0);
 fill.position.set(0, 6, 0);
 fill.target.position.set(0, 0, 0);
 scene.add(fill);
 scene.add(fill.target);
+
+/* ФОНАРИК: светит от глаз туда, куда смотрите. В помещении без
+   запечённого света это главный источник видимости.
+   Вкл/выкл — клавиша L. */
+const lamp = new THREE.PointLight(0xfff4e0, 40, 40, 1.2);
+lamp.position.set(0, 0, 0.15);
+camera.add(lamp);
+scene.add(camera);   // без этого свет от камеры не работает
 
 /* ═══════════════════════════ состояние игрока ═══════════════════════════ */
 
 const feet = new THREE.Vector3(0, 0.02, 1.2);
 const spawn = feet.clone();
 let yaw = 0, pitch = 0, vy = 0, onGround = false;
+let yawS = 0, pitchS = 0;   // сглаженные углы — по ним и камера, и шаг
 let colliders = [];
 let floorMeshes = [];   // вся геометрия — по ней ищем пол
+let darkened = 0;       // сколько материалов пришлось осветлить
 let floorFound = false;
+let floorBase = null;   // уровень пола — ниже падать нельзя
+let floorLevel = 0;     // ровный пол: одна высота на всё помещение
+let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
+let wallsTransparent = true;
 
 const $load = document.getElementById('load');
 const $fill = document.getElementById('fill');
@@ -178,7 +192,7 @@ $keys.innerHTML = isTouch
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
      <div><kbd>Space</kbd> прыжок</div>
-     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>Esc</kbd> выйти</div>`;
+     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>Esc</kbd> выйти</div>`;
 
 const draco = new DRACOLoader()
   .setDecoderPath('https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/');
@@ -202,10 +216,25 @@ function floorUnder(x, z, fromY, far) {
   return hit ? hit.point.y : null;
 }
 
+/* Самая нижняя поверхность на вертикальной линии — это и есть пол.
+   Луч сверху сначала попадает в потолок, поэтому берём НЕ первый хит,
+   а минимальный по высоте из всех попаданий. */
+function floorBottom(x, z, fromY, far) {
+  rayDown.set(_v.set(x, fromY, z), DOWN);
+  rayDown.far = far;
+  const targets = floorMeshes.length ? floorMeshes : colliders;
+  const hits = rayDown.intersectObjects(targets, false);
+  let lowest = null;
+  for (const h of hits) {
+    if (lowest === null || h.point.y < lowest) lowest = h.point.y;
+  }
+  return lowest;
+}
+
 /* есть ли вокруг точки свободное место: не стоим ли внутри стены или мебели */
 const _d2 = new THREE.Vector3();
 function hasClearance(x, y, z) {
-  for (const h of [0.5, 1.35]) {
+  for (const h of [0.45, 0.95]) {
     for (const d of [[1,0],[-1,0],[0,1],[0,-1]]) {
       rayDown.set(_v.set(x, y + h, z), _d2.set(d[0], 0, d[1]));
       rayDown.far = RADIUS + 0.08;
@@ -224,6 +253,26 @@ function hasClearance(x, y, z) {
    - выбираем самую нижнюю найденную поверхность — это и есть пол
   Если ничего не нашли — создаём страховочную плоскость, чтобы игрок не падал.
 */
+/* Если в модели пола нет — строим его сами. Тонкая плоскость по низу
+   габарита, видимая, из того же материала, что и стены по цвету. */
+function makeFloorPlane(box) {
+  const size = box.getSize(new THREE.Vector3());
+  const geo = new THREE.PlaneGeometry(Math.max(size.x, 1), Math.max(size.z, 1));
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x9a8468, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
+  m.name = 'auto_floor';
+  m.receiveShadow = true;
+  scene.add(m);
+  if (colliders) colliders.push(m);
+  if (floorMeshes) floorMeshes.push(m);
+  console.warn(`[walker] в модели пола нет — построил свой на Y=${box.min.y.toFixed(2)}`);
+  return m;
+}
+
 function findSpawn(root) {
   const box = new THREE.Box3().setFromObject(root);
   const size = box.getSize(new THREE.Vector3());
@@ -232,8 +281,7 @@ function findSpawn(root) {
   const top = box.max.y - 0.05;
   const far = size.y + 1.0;
 
-  const probes = [];
-  probes.push([center.x, center.z]);
+  const probes = [[center.x, center.z]];
   for (const fx of [0.25, 0.5, 0.75]) {
     for (const fz of [0.25, 0.5, 0.75]) {
       probes.push([box.min.x + size.x * fx, box.min.z + size.z * fz]);
@@ -242,21 +290,12 @@ function findSpawn(root) {
 
   const cands = [];
   for (const [x, z] of probes) {
-    const y = floorUnder(x, z, top, far);
+    const y = floorBottom(x, z, top, far);
     if (y === null) continue;
     cands.push({ x, y, z });
   }
   cands.sort((a, b) => a.y - b.y);
 
-  /* пол — это низ модели. Верхние поверхности (потолок, шкафы) отбрасываем:
-     пол не может быть выше нижней трети помещения. */
-  const floorCeil = box.min.y + size.y * 0.35;
-  const low = cands.filter(c => c.y <= floorCeil);
-  const pick = (arr) => arr.find(c => hasClearance(c.x, c.y, c.z)) || arr[0] || null;
-
-  let best = pick(low) || pick(cands) || null;
-
-  /* диагностика: по ней видно, что именно принято за пол */
   console.info(`[walker] модель по Y: ${box.min.y.toFixed(2)} … ${box.max.y.toFixed(2)} ` +
                `(высота ${size.y.toFixed(2)} м)`);
   console.info('[walker] пробы пола: ' + (cands.length ? cands.map(c =>
@@ -264,46 +303,39 @@ function findSpawn(root) {
       (hasClearance(c.x, c.y, c.z) ? '' : ' занято')
     ).join(' | ') : 'ни одна не попала'));
 
-  if (best) {
-    floorFound = true;
-    feet.set(best.x, best.y + 0.02, best.z);
-    spawn.copy(feet);
+  /* пол не может быть выше нижней трети модели */
+  const floorCeil = box.min.y + size.y * 0.35;
+  const low = cands.filter(c => c.y <= floorCeil);
+  const pick = (arr) => arr.find(c => hasClearance(c.x, c.y, c.z)) || arr[0] || null;
 
-    /* пол не может быть в верхней половине модели — это скорее потолок или шкаф */
-    const mid = box.min.y + size.y * 0.5;
-    if (best.y > mid) {
-      console.warn(`[walker] ВНИМАНИЕ: найденная поверхность Y=${best.y.toFixed(2)} ` +
-                   `выше середины модели (${mid.toFixed(2)}) — похоже на потолок или мебель, ` +
-                   `а не на пол. В модели, скорее всего, нет коллайдера пола.`);
-      $warn.classList.add('show');
-      $warn.textContent =
-        'Пол найден слишком высоко — возможно, это потолок или шкаф. ' +
-        'Проверьте, нет ли в модели пола, и посмотрите консоль (F12).';
-    } else {
-      console.info(`[walker] пол найден на Y=${best.y.toFixed(2)}, старт ` +
-                   `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
-    }
-  } else {
+  let best = pick(low);
+
+  if (!best) {
+    /* Пола в модели нет — строим. */
+    makeFloorPlane(box);
     floorFound = false;
-    /* страховка: невидимая плоскость по низу габарита */
-    const g = new THREE.Mesh(
-      new THREE.PlaneGeometry(Math.max(size.x, 1) * 2, Math.max(size.z, 1) * 2),
-      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
-    );
-    g.rotation.x = -Math.PI / 2;
-    g.position.set(center.x, box.min.y, center.z);
-    scene.add(g);
-    colliders.push(g);
-
+    floorBase = box.min.y;
     feet.set(center.x, box.min.y + 0.02, center.z);
     spawn.copy(feet);
-    console.warn('[walker] пол не найден — добавлена страховочная плоскость');
+
+    /* если центр занят мебелью — ищем свободную точку */
+    for (const [x, z] of probes) {
+      if (hasClearance(x, box.min.y, z)) { feet.set(x, box.min.y + 0.02, z); spawn.copy(feet); break; }
+    }
+
     $warn.classList.add('show');
-    $warn.textContent =
-      'Пол в модели не найден. Поставил временную плоскость под ноги — ' +
-      'если помещение «висит в воздухе», значит в модели нет пола или он ' +
-      'развёрнут не той стороной.';
+    $warn.textContent = 'В модели не было пола — построен автоматический пол. ' +
+                        'Если он виден неправильно, сообщите.';
+    setTimeout(() => $warn.classList.remove('show'), 6000);
+    return;
   }
+
+  floorFound = true;
+  floorBase = best.y;
+  feet.set(best.x, best.y + 0.02, best.z);
+  spawn.copy(feet);
+  console.info(`[walker] пол найден на Y=${best.y.toFixed(2)}, старт ` +
+               `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
 }
 
 /* ═══════════════════════════ загрузка модели ═══════════════════════════ */
@@ -336,10 +368,47 @@ loader.load(MODEL, (gltf) => {
     /* DoubleSide: луч видит обе стороны грани, стены не пропадают изнутри.
        Это лечит и «невидимые стены», и провал сквозь пол. */
     const mats = Array.isArray(o.material) ? o.material : [o.material];
-    for (const m of mats) if (m) m.side = THREE.DoubleSide;
+    for (const m of mats) {
+      if (!m) continue;
+      m.side = THREE.DoubleSide;
+
+      /* модели из Компаса приходят с почти чёрными цветами — подтягиваем */
+      if (m.color) {
+        const c = m.color;
+        const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        if (lum < 0.25) {
+          const k = Math.min(0.25 / Math.max(lum, 0.02), 6);
+          c.multiplyScalar(k);
+          darkened++;
+        }
+      }
+    }
+
+    /* Стена = высокая и тонкая. Таким мешам включаем полупрозрачность.
+       Материал клонируем, чтобы не задеть другие объекты. */
+    const mb = new THREE.Box3().setFromObject(o);
+    const ms = mb.getSize(new THREE.Vector3());
+    if (ms.y > 1.6 && Math.min(ms.x, ms.z) < 0.7) {
+      o.material = Array.isArray(o.material)
+        ? o.material.map(m => (m ? m.clone() : m))
+        : (o.material ? o.material.clone() : o.material);
+      wallMeshes.push(o);
+    }
 
     meshes.push(o);
   });
+
+  for (const m of wallMeshes) {
+    const mats = Array.isArray(m.material) ? m.material : [m.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      mat.transparent = true;
+      mat.opacity = 0.25;
+      mat.depthWrite = false;
+      mat.needsUpdate = true;
+    }
+  }
+  console.info(`[walker] стен (полупрозрачных): ${wallMeshes.length}`);
 
   /* col_* прячем и НЕ используем: это грубые коробки по габариту объекта,
      из-за них пола нет, а дверные проёмы зашиты наглухо. Считаем столкновения
@@ -354,31 +423,40 @@ loader.load(MODEL, (gltf) => {
   scene.add(root);
   root.updateMatrixWorld(true);
 
-  /* --- точка старта --- */
-  const sp = root.getObjectByName('Spawn');
-  let usedSpawn = false;
+  /* --- пол и точка старта --- */
+  {
+    const wb = new THREE.Box3().setFromObject(root);
+    const ws = wb.getSize(new THREE.Vector3());
+    const wc = wb.getCenter(new THREE.Vector3());
 
-  if (sp) {
-    sp.getWorldPosition(_v);
-    const gy = floorUnder(_v.x, _v.z, _v.y + 0.6, 4.0);
-    if (gy !== null && hasClearance(_v.x, gy, _v.z)) {
-      feet.set(_v.x, gy + 0.02, _v.z);
-      spawn.copy(feet);
-      usedSpawn = true;
-      floorFound = true;
+    /* Пол — это низ модели. Никаких лучей: так ошибиться нельзя. */
+    floorLevel = wb.min.y;
+    floorBase  = wb.min.y;
 
-      const dir = new THREE.Vector3(0, 0, 1)
-        .applyQuaternion(sp.getWorldQuaternion(new THREE.Quaternion()));
-      yaw = Math.atan2(-dir.x, -dir.z);
-      console.info(`[walker] старт по Spawn: (${feet.x.toFixed(2)}, ${feet.z.toFixed(2)}), Y=${gy.toFixed(2)}`);
-    } else if (gy !== null) {
-      console.warn('[walker] Spawn вплотную к стене — ищу свободное место сам');
-    } else {
-      console.warn('[walker] объект Spawn есть, но пола под ним нет — ищу сам');
+    /* Есть ли в модели настоящая поверхность пола у самого низа? */
+    let hasFloor = false;
+    for (const [fx, fz] of [[0.5,0.5],[0.25,0.25],[0.75,0.75],[0.25,0.75],[0.75,0.25],[0.5,0.2],[0.5,0.8]]) {
+      const y = floorBottom(wb.min.x + ws.x * fx, wb.min.z + ws.z * fz, wb.max.y - 0.05, ws.y + 1.0);
+      if (y !== null && Math.abs(y - wb.min.y) < 0.15) { hasFloor = true; break; }
     }
-  }
+    if (!hasFloor) makeFloorPlane(wb);
+    floorFound = true;
 
-  if (!usedSpawn) findSpawn(root);
+    /* Старт — ближе к центру, но там, где есть свободное место. */
+    let sx = wc.x, sz = wc.z, bestD = Infinity;
+    for (let i = 0; i <= 8; i++) {
+      for (let j = 0; j <= 8; j++) {
+        const x = wb.min.x + ws.x * (0.12 + 0.76 * i / 8);
+        const z = wb.min.z + ws.z * (0.12 + 0.76 * j / 8);
+        if (!hasClearance(x, floorLevel, z)) continue;
+        const d = (x - wc.x) * (x - wc.x) + (z - wc.z) * (z - wc.z);
+        if (d < bestD) { bestD = d; sx = x; sz = z; }
+      }
+    }
+    feet.set(sx, floorLevel + 0.02, sz);
+    spawn.copy(feet);
+    console.info(`[walker] пол на Y=${floorLevel.toFixed(2)}, старт (${sx.toFixed(2)}, ${sz.toFixed(2)})`);
+  }
 
   ready = true;
   $load.classList.add('hidden');
@@ -388,7 +466,8 @@ loader.load(MODEL, (gltf) => {
   const s = b.getSize(new THREE.Vector3());
   console.info(
     `[walker] мешей: ${meshes.length}, коллайдеров: ${colliders.length}` +
-    (colMeshes.length ? ' (по col_*)' : ' (вся геометрия)') +
+    ` (вся геометрия; скрыто col_*-коробок: ${colMeshes.length}; ` +
+    `осветлено материалов: ${darkened})` +
     `, габариты ${s.x.toFixed(1)}×${s.y.toFixed(1)}×${s.z.toFixed(1)} м`
   );
 },
@@ -414,18 +493,32 @@ const canvas = renderer.domElement;
 let dragging = false, lastX = 0, lastY = 0;
 
 function look(dx, dy, sens) {
+  /* крупные скачки мыши (pointer lock иногда даёт их) режем, чтобы не дёргалось */
+  dx = Math.max(-90, Math.min(90, dx));
+  dy = Math.max(-90, Math.min(90, dy));
   yaw   -= dx * sens;
   pitch -= dy * sens;
   pitch  = Math.max(-1.45, Math.min(1.45, pitch));
+  /* убираем накопление угла, чтобы не терялась точность на длинной сессии */
+  if (yaw > Math.PI)  yaw -= Math.PI * 2;
+  if (yaw < -Math.PI) yaw += Math.PI * 2;
+}
+
+function lockMouse() {
+  if (isTouch) return;
+  try {
+    const p = canvas.requestPointerLock({ unadjustedMovement: true });
+    if (p && p.catch) p.catch(() => canvas.requestPointerLock());
+  } catch (e) { canvas.requestPointerLock(); }
 }
 
 document.getElementById('start').addEventListener('click', (e) => {
   e.stopPropagation();
-  if (!isTouch) canvas.requestPointerLock?.();
+  if (!isTouch) lockMouse();
   else $hint.classList.add('hidden');
 });
 $hint.addEventListener('click', () => {
-  if (!isTouch) canvas.requestPointerLock?.();
+  if (!isTouch) lockMouse();
   else $hint.classList.add('hidden');
 });
 
@@ -435,8 +528,11 @@ document.addEventListener('pointerlockchange', () => {
   document.getElementById('dot').classList.toggle('on', locked);
 });
 
+let mdx = 0, mdy = 0;
 document.addEventListener('mousemove', (e) => {
-  if (document.pointerLockElement === canvas) look(e.movementX, e.movementY, SENS_MOUSE);
+  if (document.pointerLockElement !== canvas) return;
+  mdx += e.movementX;
+  mdy += e.movementY;
 });
 
 canvas.addEventListener('pointerdown', (e) => {
@@ -511,8 +607,26 @@ addEventListener('keydown', (e) => {
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.code === 'KeyR') { feet.copy(spawn); vy = 0; }
-  if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.3, renderer.toneMappingExposure - 0.1);
-  if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(4.5, renderer.toneMappingExposure + 0.1);
+  if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
+  if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
+  if (e.code === 'KeyT') {
+    wallsTransparent = !wallsTransparent;
+    for (const m of wallMeshes) {
+      const mats = Array.isArray(m.material) ? m.material : [m.material];
+      for (const mat of mats) {
+        if (!mat) continue;
+        mat.transparent = wallsTransparent;
+        mat.opacity = wallsTransparent ? 0.25 : 1;
+        mat.depthWrite = !wallsTransparent;
+        mat.needsUpdate = true;
+      }
+    }
+    console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
+  }
+  if (e.code === 'KeyL') {
+    lamp.visible = !lamp.visible;
+    console.info('[walker] фонарик: ' + (lamp.visible ? 'вкл' : 'выкл'));
+  }
 });
 addEventListener('keyup',  (e) => keys.delete(e.code));
 addEventListener('blur',   () => keys.clear());
@@ -524,7 +638,7 @@ const has = (...codes) => codes.some(c => keys.has(c));
 const ray = new THREE.Raycaster();
 ray.near = 0;
 const _o = new THREE.Vector3(), _d = new THREE.Vector3();
-const RAY_HEIGHTS = [0.5, 1.35];
+const RAY_HEIGHTS = [0.45, 0.95];
 
 function obstacleDist(axis, sign, len) {
   let best = Infinity;
@@ -548,7 +662,8 @@ function moveAxis(axis, dist) {
 }
 
 function floorY() {
-  return floorUnder(feet.x, feet.z, feet.y + 0.6, 3.0);
+  /* Пол ровный и на одной высоте: лучем искать нечего, провалиться некуда. */
+  return floorLevel;
 }
 
 /* ═══════════════════════════ цикл ═══════════════════════════ */
@@ -556,11 +671,23 @@ function floorY() {
 let fpsAcc = 0, fpsN = 0, fps = 0;
 const $hud = document.getElementById('hud');
 
+const MAX_PR = Math.min(devicePixelRatio, 2);
+let pr = Math.min(devicePixelRatio, 1.5);
+renderer.setPixelRatio(pr);
+
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
 
+  /* плавное доворачивание: камера догоняет цель, а не прыгает */
+  const k = 1 - Math.exp(-dt * 45);
+  yawS   += (yaw   - yawS)   * k;
+  pitchS += (pitch - pitchS) * k;
+
   fpsAcc += dt; fpsN++;
   if (fpsAcc >= 0.5) { fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+
+  /* мышиный ввод копим за кадр и применяем один раз — иначе дёргается */
+  if (mdx || mdy) { look(mdx, mdy, SENS_MOUSE); mdx = 0; mdy = 0; }
 
   const locked = document.pointerLockElement === canvas;
 
@@ -578,7 +705,7 @@ renderer.setAnimationLoop(() => {
 
     if (mag > 0.08) {
       const spd = (has('ShiftLeft','ShiftRight') ? RUN : WALK) * dt;
-      const s = Math.sin(yaw), c = Math.cos(yaw);
+      const s = Math.sin(yawS), c = Math.cos(yawS);
       const dx = (-s * fwd + c * str) * spd;
       const dz = (-c * fwd - s * str) * spd;
       moveAxis('x', dx);
@@ -594,12 +721,15 @@ renderer.setAnimationLoop(() => {
     feet.y += vy * dt;
 
     if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
+    else if (fl === null && floorBase !== null && feet.y < floorBase) {
+      feet.y = floorBase; vy = 0; onGround = true;   // страховка от провала
+    }
 
     /* выпал из мира — вернуть на старт */
     if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
 
     camera.position.set(feet.x, feet.y + EYE, feet.z);
-    camera.rotation.set(pitch, yaw, 0);
+    camera.rotation.set(pitchS, yawS, 0);
   }
 
   renderer.render(scene, camera);
@@ -615,7 +745,7 @@ renderer.setAnimationLoop(() => {
 addEventListener('resize', () => {
   camera.aspect = innerWidth / innerHeight;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setPixelRatio(pr);
   renderer.setSize(innerWidth, innerHeight);
 });
 
