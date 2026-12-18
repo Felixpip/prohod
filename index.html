@@ -66,6 +66,26 @@
                 margin:-26px 0 0 -26px; border-radius:50%; background:#16181f;
                 box-shadow:0 1px 4px rgba(0,0,0,.35); pointer-events:none;
                 transition:transform .06s linear; }
+  /* VR: кнопка входа, подсказка по центру каждого глаза, выход */
+  #vrBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
+          padding:11px 16px; border-radius:10px; cursor:pointer;
+          border:1px solid rgba(0,0,0,.18);
+          background:rgba(255,255,255,.86); color:var(--fg);
+          font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+  #vrBtn.on{ display:block; }
+  body.vr #vrBtn, body.vr #modeBtn, body.vr .stick, body.vr #hud, body.vr #dot{ display:none !important; }
+  #vrMsg{ position:fixed; inset:0; z-index:15; display:none; pointer-events:none; }
+  body.vr #vrMsg{ display:flex; }
+  #vrMsg div{ width:50%; display:flex; align-items:center; justify-content:center; padding:0 10px; }
+  #vrMsg span{ padding:8px 14px; border-radius:10px; background:rgba(255,255,255,.85);
+               font-size:14px; line-height:1.3; color:#14161c; text-align:center;
+               opacity:0; transition:opacity .25s; }
+  #vrMsg span.show{ opacity:1; }
+  #vrExit{ position:fixed; left:10px; top:10px; z-index:16; display:none;
+           width:42px; height:42px; border-radius:10px; cursor:pointer;
+           border:1px solid rgba(0,0,0,.25); background:rgba(255,255,255,.8);
+           color:#14161c; font:16px/1 system-ui,sans-serif; }
+  body.vr #vrExit{ display:block; }
 </style>
 </head>
 <body>
@@ -73,6 +93,9 @@
 <div id="hud"></div>
 <div id="warn"></div>
 <button id="modeBtn">Камера: <b>пол</b></button>
+<button id="vrBtn">🥽 VR</button>
+<div id="vrMsg"><div><span></span></div><div><span></span></div></div>
+<button id="vrExit" aria-label="Выйти из VR">✕</button>
 <div id="pad" class="stick"><div class="knob"></div></div>
 <div id="lookpad" class="stick"><div class="knob"></div></div>
 <div id="load">
@@ -149,6 +172,10 @@ scene.fog = new THREE.Fog(0xffffff, 40, 120);
 const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 400);
 camera.rotation.order = 'YXZ';
 
+/* две камеры для стерео-режима VR (левый и правый глаз) */
+const cameraL = new THREE.PerspectiveCamera(70, 1, 0.05, 400);
+const cameraR = new THREE.PerspectiveCamera(70, 1, 0.05, 400);
+
 /* Свет. Помещения из Компаса приходят без источников света, а glTF их
    всё равно не переносит — поэтому светим из кода.
    Яркость можно менять клавишами [ и ] — крутится общая экспозиция. */
@@ -196,6 +223,12 @@ let mode = 'floor';     // 'floor' | 'ceiling' | 'fly'
 const MODE_NAMES = { floor: 'пол', ceiling: 'потолок', fly: 'полёт' };
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
+let vrMode = false;        // стерео-режим для телефона (картонный шлем)
+let vrWalking = false;     // идём ли сейчас (тап по экрану)
+let vrCalibrated = false;
+let vrYawOffset = 0;
+let vrTap = null;
+const VR_IPD = 0.064;      // расстояние между глазами, м
 let doorMeshesRef = [];   // дверные полотна — сквозь них можно пройти
 
 const $load = document.getElementById('load');
@@ -206,9 +239,12 @@ const $keys = document.getElementById('hintKeys');
 const $err  = document.getElementById('err');
 const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
+const $vrBtn  = document.getElementById('vrBtn');
+const $vrExit = document.getElementById('vrExit');
+const $vrMsg  = document.getElementById('vrMsg');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка VR — стерео-режим</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -540,6 +576,7 @@ loader.load(MODEL, (gltf) => {
   $load.classList.add('hidden');
   $hint.classList.remove('hidden');
   $modeBtn.classList.add('on');
+  if (isTouch) $vrBtn.classList.add('on');
 
   const b = new THREE.Box3().setFromObject(root);
   const s = b.getSize(new THREE.Vector3());
@@ -634,6 +671,13 @@ addEventListener('pointermove', (e) => {
 const lookT  = { id:null, x:0, y:0 };
 
 canvas.addEventListener('touchstart', (e) => {
+  if (vrMode) {
+    /* в VR тап по экрану — старт/стоп шага */
+    const t = e.changedTouches[0];
+    if (t) vrTap = { id: t.identifier, x: t.clientX, y: t.clientY, time: performance.now() };
+    e.preventDefault();
+    return;
+  }
   for (const t of e.changedTouches) {
     if (lookT.id === null) { lookT.id = t.identifier; lookT.x = t.clientX; lookT.y = t.clientY; }
   }
@@ -641,6 +685,7 @@ canvas.addEventListener('touchstart', (e) => {
 }, { passive:false });
 
 canvas.addEventListener('touchmove', (e) => {
+  if (vrMode) { e.preventDefault(); return; }
   for (const t of e.changedTouches) {
     if (t.identifier === lookT.id) {
       look(t.clientX - lookT.x, t.clientY - lookT.y, SENS_TOUCH);
@@ -651,6 +696,18 @@ canvas.addEventListener('touchmove', (e) => {
 }, { passive:false });
 
 function endTouch(e) {
+  if (vrMode) {
+    if (vrTap) {
+      for (const t of e.changedTouches) {
+        if (t.identifier !== vrTap.id) continue;
+        const dist = Math.hypot(t.clientX - vrTap.x, t.clientY - vrTap.y);
+        const dur  = performance.now() - vrTap.time;
+        vrTap = null;
+        if (dist < 30 && dur < 600) toggleVrWalk();
+      }
+    }
+    return;
+  }
   for (const t of e.changedTouches) {
     if (t.identifier === lookT.id) lookT.id = null;
   }
@@ -696,6 +753,146 @@ function stickSetup(s) {
 }
 stickSetup(stickMove);
 stickSetup(stickLook);
+
+/* ═══════════════════════════ VR для телефона (картонный шлем) ═══════════════════════════ */
+
+const _vrEuler = new THREE.Euler();
+const _vrQ1 = new THREE.Quaternion(-Math.sqrt(0.5), 0, 0, Math.sqrt(0.5));
+const _vrQ0 = new THREE.Quaternion();
+const _vrZ  = new THREE.Vector3(0, 0, 1);
+const _vrY  = new THREE.Vector3(0, 1, 0);
+const _vrHead  = new THREE.Quaternion();   // куда смотрит голова (мир)
+const _vrGyro  = new THREE.Quaternion();
+const _vrFwd   = new THREE.Vector3();
+const _vrRight = new THREE.Vector3();
+const vrDev = { alpha: 0, beta: 0, gamma: 0, screen: 0, got: false };
+
+function onDeviceOrientation(e) {
+  if (e.alpha === null || e.beta === null || e.gamma === null) return;
+  vrDev.alpha = THREE.MathUtils.degToRad(e.alpha);
+  vrDev.beta  = THREE.MathUtils.degToRad(e.beta);
+  vrDev.gamma = THREE.MathUtils.degToRad(e.gamma);
+  const ang = (screen.orientation && screen.orientation.angle) ||
+              (typeof window.orientation === 'number' ? window.orientation : 0);
+  vrDev.screen = THREE.MathUtils.degToRad(ang);
+  vrDev.got = true;
+}
+
+function gyroQuat(out) {
+  _vrEuler.set(vrDev.beta, vrDev.alpha, -vrDev.gamma, 'YXZ');
+  out.setFromEuler(_vrEuler);
+  out.multiply(_vrQ1);
+  out.multiply(_vrQ0.setFromAxisAngle(_vrZ, -vrDev.screen));
+  return out;
+}
+
+let vrMsgTimer = 0;
+function vrMsg(text, ms = 2200) {
+  const spans = $vrMsg.querySelectorAll('span');
+  spans.forEach(s => s.textContent = text);
+  spans.forEach(s => s.classList.add('show'));
+  clearTimeout(vrMsgTimer);
+  if (ms > 0) vrMsgTimer = setTimeout(() => spans.forEach(s => s.classList.remove('show')), ms);
+}
+
+function toggleVrWalk() {
+  vrWalking = !vrWalking;
+  vrMsg(vrWalking ? 'Идём… тап — стоп' : 'Стоим. Тап — идти', 1400);
+  console.info('[walker] VR: ' + (vrWalking ? 'идём' : 'стоп'));
+}
+
+async function enterVR() {
+  if (!ready || vrMode) return;
+
+  /* полный экран и поворот — пока есть жест пользователя */
+  try {
+    const p = document.documentElement.requestFullscreen?.();
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+  try {
+    const p = screen.orientation?.lock?.('landscape');
+    if (p && p.catch) p.catch(() => {});
+  } catch (e) {}
+
+  /* гироскоп (на iOS спрашивает разрешение) */
+  try {
+    if (typeof DeviceOrientationEvent !== 'undefined' &&
+        typeof DeviceOrientationEvent.requestPermission === 'function') {
+      await DeviceOrientationEvent.requestPermission();
+    }
+  } catch (e) {}
+
+  addEventListener('deviceorientation', onDeviceOrientation);
+
+  vrMode = true;
+  vrWalking = false;
+  vrCalibrated = false;
+  vrDev.got = false;
+
+  /* пока гироскоп не пришёл — смотрим туда же, куда смотрели */
+  _vrHead.setFromEuler(new THREE.Euler(pitchS, yawS, 0, 'YXZ'));
+
+  document.body.classList.add('vr');
+  $hint.classList.add('hidden');
+  $vrBtn.classList.remove('on');
+  stickMove.id = null; stickMove.x = 0; stickMove.y = 0; stickMove.knob.style.transform = 'translate(0,0)';
+  stickLook.id = null; stickLook.x = 0; stickLook.y = 0; stickLook.knob.style.transform = 'translate(0,0)';
+  lookT.id = null;
+
+  vrMsg('Тап по экрану — идти. Ещё раз — стоп.', 3500);
+  console.info('[walker] VR включён');
+}
+
+function exitVR() {
+  if (!vrMode) return;
+  vrMode = false;
+  vrWalking = false;
+  document.body.classList.remove('vr');
+  if (isTouch) $vrBtn.classList.add('on');
+  removeEventListener('deviceorientation', onDeviceOrientation);
+  try { if (document.fullscreenElement) document.exitFullscreen?.(); } catch (e) {}
+  try { screen.orientation?.unlock?.(); } catch (e) {}
+  $vrMsg.querySelectorAll('span').forEach(s => s.classList.remove('show'));
+  console.info('[walker] VR выключен');
+}
+
+function renderVR() {
+  const w = innerWidth, h = innerHeight;
+  const halfW = Math.floor(w / 2);
+
+  camera.position.set(feet.x, feet.y + EYE, feet.z);
+  camera.quaternion.copy(_vrHead);
+
+  _vrRight.set(1, 0, 0).applyQuaternion(_vrHead);
+
+  cameraL.position.copy(camera.position).addScaledVector(_vrRight, -VR_IPD / 2);
+  cameraR.position.copy(camera.position).addScaledVector(_vrRight,  VR_IPD / 2);
+  cameraL.quaternion.copy(_vrHead);
+  cameraR.quaternion.copy(_vrHead);
+
+  cameraL.aspect = halfW / h;        cameraL.updateProjectionMatrix();
+  cameraR.aspect = (w - halfW) / h;  cameraR.updateProjectionMatrix();
+
+  renderer.setScissorTest(true);
+
+  renderer.setViewport(0, 0, halfW, h);
+  renderer.setScissor(0, 0, halfW, h);
+  renderer.render(scene, cameraL);
+
+  renderer.setViewport(halfW, 0, w - halfW, h);
+  renderer.setScissor(halfW, 0, w - halfW, h);
+  renderer.render(scene, cameraR);
+
+  renderer.setScissorTest(false);
+  renderer.setViewport(0, 0, w, h);
+}
+
+$vrBtn.addEventListener('click', (e) => { e.stopPropagation(); enterVR(); });
+$vrExit.addEventListener('click', (e) => { e.stopPropagation(); exitVR(); });
+
+document.addEventListener('fullscreenchange', () => {
+  if (vrMode && !document.fullscreenElement) exitVR();
+});
 /* ═══════════════════════════ клавиатура ═══════════════════════════ */
 
 const keys = new Set();
@@ -780,7 +977,21 @@ renderer.setAnimationLoop(() => {
 
   const stickAny = stickMove.id !== null || stickLook.id !== null;
 
-  if (ready && (locked || isTouch || stickAny)) {
+  /* VR: ориентацию головы берём с гироскопа */
+  if (vrMode && vrDev.got) {
+    gyroQuat(_vrGyro);
+    if (!vrCalibrated) {
+      _vrEuler.setFromQuaternion(_vrGyro, 'YXZ');
+      vrYawOffset = yawS - _vrEuler.y;
+      vrCalibrated = true;
+    }
+    _vrHead.setFromAxisAngle(_vrY, vrYawOffset).multiply(_vrGyro);
+    _vrFwd.set(0, 0, -1).applyQuaternion(_vrHead);
+    yaw   = yawS = Math.atan2(-_vrFwd.x, -_vrFwd.z);
+    pitch = pitchS = Math.asin(Math.max(-1, Math.min(1, _vrFwd.y)));
+  }
+
+  if (ready && (locked || isTouch || stickAny || vrMode)) {
     let fwd = 0, str = 0;
     if (has('KeyW','ArrowUp'))    fwd += 1;
     if (has('KeyS','ArrowDown'))  fwd -= 1;
@@ -794,6 +1005,12 @@ renderer.setAnimationLoop(() => {
     /* правый круг — поворот */
     yaw  -= stickLook.x * 2.4 * dt;
     pitch = Math.max(-1.45, Math.min(1.45, pitch - stickLook.y * 1.8 * dt));
+
+    /* VR: идём вперёд, пока включён шаг (тап по экрану) */
+    if (vrMode) {
+      fwd = vrWalking ? 1 : 0;
+      str = 0;
+    }
 
     const mag = Math.hypot(fwd, str);
     if (mag > 1) { fwd /= mag; str /= mag; }
@@ -856,11 +1073,14 @@ renderer.setAnimationLoop(() => {
       if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
     }
 
-    camera.position.set(feet.x, feet.y + EYE, feet.z);
-    camera.rotation.set(pitchS, yawS, 0);
+    if (!vrMode) {
+      camera.position.set(feet.x, feet.y + EYE, feet.z);
+      camera.rotation.set(pitchS, yawS, 0);
+    }
   }
 
-  renderer.render(scene, camera);
+  if (vrMode && ready) renderVR();
+  else renderer.render(scene, camera);
 
   if (ready) {
     $hud.innerHTML =
