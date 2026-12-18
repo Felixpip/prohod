@@ -66,13 +66,14 @@
                 margin:-26px 0 0 -26px; border-radius:50%; background:#16181f;
                 box-shadow:0 1px 4px rgba(0,0,0,.35); pointer-events:none;
                 transition:transform .06s linear; }
-  /* VR: кнопка входа, подсказка по центру каждого глаза, выход */
-  #vrBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
-          padding:11px 16px; border-radius:10px; cursor:pointer;
-          border:1px solid rgba(0,0,0,.18);
-          background:rgba(255,255,255,.86); color:var(--fg);
-          font:13px/1.2 inherit; backdrop-filter:blur(4px); }
-  #vrBtn.on{ display:block; }
+  /* кнопки справа сверху: стены, гироскоп; VR — подсказка по центру каждого глаза, выход */
+  #wallsBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
+             padding:11px 16px; border-radius:10px; cursor:pointer;
+             border:1px solid rgba(0,0,0,.18);
+             background:rgba(255,255,255,.86); color:var(--fg);
+             font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+  #wallsBtn.on{ display:block; }
+  #wallsBtn b{ color:var(--acc); }
   #gyroBtn{ position:fixed; right:14px; top:112px; z-index:12; display:none;
             padding:11px 16px; border-radius:10px; cursor:pointer;
             border:1px solid rgba(0,0,0,.18);
@@ -82,7 +83,7 @@
   #gyroBtn.act{ border-color:var(--acc); color:var(--acc); }
   body.vr #gyroBtn{ display:none !important; }
   body.gyro #lookpad{ display:none; }
-  body.vr #vrBtn, body.vr #modeBtn, body.vr .stick, body.vr #hud, body.vr #dot{ display:none !important; }
+  body.vr #wallsBtn, body.vr #modeBtn, body.vr .stick, body.vr #hud, body.vr #dot{ display:none !important; }
   #vrMsg{ position:fixed; inset:0; z-index:15; display:none; pointer-events:none; }
   body.vr #vrMsg{ display:flex; }
   #vrMsg div{ width:50%; display:flex; align-items:center; justify-content:center; padding:0 10px; }
@@ -115,7 +116,7 @@
 <div id="callouts"></div>
 <div id="warn"></div>
 <button id="modeBtn">Камера: <b>полёт</b></button>
-<button id="vrBtn">🥽 VR</button>
+<button id="wallsBtn">Стены: <b>прозрачные</b></button>
 <button id="gyroBtn">📱 Гироскоп</button>
 <div id="vrMsg"><div><span></span></div><div><span></span></div></div>
 <button id="vrExit" aria-label="Выйти из VR">✕</button>
@@ -266,14 +267,14 @@ const $keys = document.getElementById('hintKeys');
 const $err  = document.getElementById('err');
 const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
-const $vrBtn  = document.getElementById('vrBtn');
+const $wallsBtn = document.getElementById('wallsBtn');
 const $gyroBtn = document.getElementById('gyroBtn');
 const $vrExit = document.getElementById('vrExit');
 const $vrMsg  = document.getElementById('vrMsg');
 const $callouts = document.getElementById('callouts');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка VR — стерео-режим</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска (тап по сноске — убрать)</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка «Стены» — прозрачные стены</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска (тап по сноске — убрать)</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -505,6 +506,9 @@ function findSpawn(root) {
    Клавиша T переключает. */
 function applyXray(on) {
   wallsTransparent = on;
+  if ($wallsBtn) {
+    $wallsBtn.innerHTML = 'Стены: <b>' + (on ? 'прозрачные' : 'обычные') + '</b>';
+  }
   for (const o of wallMeshes) {
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const mat of mats) {
@@ -642,10 +646,40 @@ function ductSection(o) {
   return B + '×' + A;                                   // больший размер первым: 250×150
 }
 
-/* подпись сноски: тип объекта, если он распознан, иначе имя объекта модели,
-   если оно осмысленное, иначе «Сноска N» */
+/* ── тип по форме ──
+   Имя меша в GLB не всегда совпадает с тем, что видно в Blender, поэтому воздуховод
+   определяем ещё и по геометрии. Короб воздуховода вытянутый: один размер (длина)
+   заметно больше двух других, а два других — сечение. Стены/пол/потолок не подходят
+   (два размера большие и почти равные), лист/панель — тоже (слишком плоские). */
+
+const _formSize = new THREE.Vector3(), _formScale = new THREE.Vector3();
+
+function meshWorldSize(o) {
+  if (!o || !o.geometry) return null;
+  const g = o.geometry;
+  if (!g.boundingBox) g.computeBoundingBox();
+  g.boundingBox.getSize(_formSize);
+  o.getWorldScale(_formScale);
+  return [Math.abs(_formSize.x * _formScale.x), Math.abs(_formSize.y * _formScale.y), Math.abs(_formSize.z * _formScale.z)];
+}
+
+function ductShape(o) {
+  const sz = meshWorldSize(o);
+  if (!sz) return null;
+  const [a, b, c] = sz.slice().sort((x, y) => x - y);   // a ≤ b ≤ c
+  if (!(a > 0) || !(c > 0)) return null;
+  if (c < 0.5) return null;                 // короче полуметра
+  if (c < 2 * b) return null;               // не вытянут: коробка, а не труба
+  if (b > 0.6) return null;                 // сечение больше 60 см — не воздуховод
+  if (a < 0.02 || b / a > 6) return null;   // лист/панель, а не короб
+  return { a, b, c };
+}
+
+/* подпись сноски: тип объекта (по имени или по форме), иначе имя объекта модели,
+   если оно осмысленное, иначе «Объект N» */
 function calloutText(obj, n) {
-  const type = objectType(obj);
+  let type = objectType(obj);
+  if (!type && ductShape(obj)) type = 'duct';           // имя не помогло — смотрим на форму
   if (type) {
     const sec = type === 'duct' ? ductSection(obj) : null;
     return TYPE_LABEL[type] + (sec ? ' ' + sec : '');
@@ -654,7 +688,7 @@ function calloutText(obj, n) {
   const junk = /^(mesh|object|node|primitive|cube|plane|box|sphere|cylinder|group|scene|geometry|buffer|empty|line|circle|grid)(?=$|[\s_.\d-])/i;
   if (raw && !junk.test(raw) && /[A-Za-zА-Яа-яЁё]/.test(raw)) return prettyName(raw);
   logUnrecognized(obj);
-  return 'Сноска ' + n;
+  return 'Объект ' + n;
 }
 
 function renumberCallouts() {
@@ -696,6 +730,41 @@ function clearCallouts() {
   for (const c of calloutList) c.el.remove();
   calloutList.length = 0;
   console.info('[walker] сноски убраны все');
+}
+
+/* ── авто-сноски: при загрузке сами ставим сноски на воздуховоды ── */
+
+const AUTO_CALLOUTS = true;   // ставить сноски на воздуховоды сразу при загрузке модели
+const AUTO_MAX = 40;          // больше сносок не ставить
+const AUTO_MIN_Y = 0.5;       // доля высоты модели: воздуховоды — в верхней половине
+
+function buildDuctCallouts(root) {
+  if (!AUTO_CALLOUTS || !modelBox) return;
+  root.updateMatrixWorld(true);
+  const h = modelBox.max.y - modelBox.min.y;
+  const minY = modelBox.min.y + h * AUTO_MIN_Y;
+  const found = [];
+  root.traverse((o) => {
+    if (!o.isMesh || o.visible === false) return;
+    if (/^col_/i.test(o.name || '')) return;
+    const shape = ductShape(o);
+    if (!shape) return;
+    const box = new THREE.Box3().setFromObject(o);
+    if (box.isEmpty()) return;
+    const pos = box.getCenter(new THREE.Vector3());
+    if (pos.y < minY) return;                 // внизу — вряд ли воздуховод (радиатор, труба)
+    found.push({ o, pos, len: shape.c });
+  });
+
+  found.sort((x, y) => y.len - x.len);        // сначала длинные
+  let n = 0;
+  for (const f of found) {
+    if (calloutList.length >= AUTO_MAX) break;
+    if (calloutList.some(c => c.pos.distanceTo(f.pos) < 0.3)) continue;   // рядом уже есть сноска
+    addCallout(f.pos, calloutText(f.o, calloutList.length + 1));
+    n++;
+  }
+  console.info(`[walker] авто-сноски на воздуховодах: ${n} (мешей-кандидатов: ${found.length})`);
 }
 
 /* ── выбор объекта под курсором ── */
@@ -919,11 +988,14 @@ loader.load(MODEL, (gltf) => {
   /* старт — сразу в режиме полёта, камера над объектом */
   setMode('fly');
 
+  /* сноски на воздуховоды — сами, по форме мешей */
+  buildDuctCallouts(root);
+
   ready = true;
   $load.classList.add('hidden');
   $hint.classList.remove('hidden');
   $modeBtn.classList.add('on');
-  if (isTouch) $vrBtn.classList.add('on');
+  $wallsBtn.classList.add('on');
   if (isTouch) $gyroBtn.classList.add('on');
 
   const b = new THREE.Box3().setFromObject(root);
@@ -1188,55 +1260,11 @@ function vrMsg(text, ms = 2200) {
   if (ms > 0) vrMsgTimer = setTimeout(() => spans.forEach(s => s.classList.remove('show')), ms);
 }
 
-async function enterVR() {
-  if (!ready || vrMode) return;
-  if (gyroMode) exitGyro();
-
-  /* полный экран и поворот — пока есть жест пользователя */
-  try {
-    const p = document.documentElement.requestFullscreen?.();
-    if (p && p.catch) p.catch(() => {});
-  } catch (e) {}
-  try {
-    const p = screen.orientation?.lock?.('landscape');
-    if (p && p.catch) p.catch(() => {});
-  } catch (e) {}
-
-  /* гироскоп (на iOS спрашивает разрешение) */
-  try {
-    if (typeof DeviceOrientationEvent !== 'undefined' &&
-        typeof DeviceOrientationEvent.requestPermission === 'function') {
-      await DeviceOrientationEvent.requestPermission();
-    }
-  } catch (e) {}
-
-  addEventListener('deviceorientation', onDeviceOrientation);
-
-  vrMode = true;
-  vrWalking = false;
-  vrCalibrated = false;
-  vrDev.got = false;
-
-  /* пока гироскоп не пришёл — смотрим туда же, куда смотрели */
-  _vrHead.setFromEuler(new THREE.Euler(pitchS, yawS, 0, 'YXZ'));
-
-  document.body.classList.add('vr');
-  $hint.classList.add('hidden');
-  $vrBtn.classList.remove('on');
-  stickMove.id = null; stickMove.x = 0; stickMove.y = 0; stickMove.knob.style.transform = 'translate(0,0)';
-  stickLook.id = null; stickLook.x = 0; stickLook.y = 0; stickLook.knob.style.transform = 'translate(0,0)';
-  lookT.id = null;
-
-  vrMsg('Держите палец на экране — идти. Отпустили — стоп.', 3500);
-  console.info('[walker] VR включён');
-}
-
 function exitVR() {
   if (!vrMode) return;
   vrMode = false;
   vrWalking = false;
   document.body.classList.remove('vr');
-  if (isTouch) $vrBtn.classList.add('on');
   removeEventListener('deviceorientation', onDeviceOrientation);
   try { if (document.fullscreenElement) document.exitFullscreen?.(); } catch (e) {}
   try { screen.orientation?.unlock?.(); } catch (e) {}
@@ -1314,7 +1342,11 @@ $gyroBtn.addEventListener('click', (e) => {
   if (gyroMode) exitGyro(); else enterGyro();
 });
 
-$vrBtn.addEventListener('click', (e) => { e.stopPropagation(); enterVR(); });
+$wallsBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  applyXray(!wallsTransparent);
+  console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
+});
 $vrExit.addEventListener('click', (e) => { e.stopPropagation(); exitVR(); });
 
 document.addEventListener('fullscreenchange', () => {
