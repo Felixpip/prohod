@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#ffffff">
+<title>Проход по помещению</title>
+<style>
+  :root{ --fg:#14161c; --dim:#5a6070; --acc:#2f6fed; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; overflow:hidden; background:#ffffff;
+             font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+             color:var(--fg); overscroll-behavior:none; touch-action:none; }
+  canvas{ display:block; }
+  #hint{ position:fixed; inset:0; display:grid; place-items:center; text-align:center;
+         background:rgba(255,255,255,.88); backdrop-filter:blur(6px); cursor:pointer;
+         padding:24px; z-index:20; transition:opacity .25s; }
+  #hint.hidden{ opacity:0; pointer-events:none; }
+  #hint .card{ max-width:420px; }
+  #hint h1{ margin:0 0 14px; font-size:19px; font-weight:600; letter-spacing:-.01em; }
+  #hint .keys{ display:grid; gap:6px; margin:18px 0 0; font-size:13.5px; color:var(--dim); }
+  #hint kbd{ display:inline-block; min-width:22px; padding:1px 6px; margin-right:6px;
+             border:1px solid #c8ccd4; border-radius:5px; background:#f3f5f8;
+             font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; color:#333a46; }
+  #hint .cta{ margin-top:20px; padding:11px 22px; border:0; border-radius:10px;
+              background:var(--acc); color:#fff; font-size:15px; font-weight:600;
+              cursor:pointer; width:100%; }
+  #load{ position:fixed; inset:0; display:grid; place-items:center; background:#ffffff;
+         z-index:30; transition:opacity .3s; }
+  #load.hidden{ opacity:0; pointer-events:none; }
+  #load .wrap{ width:min(320px,72vw); text-align:center; }
+  #load .label{ font-size:13px; color:var(--dim); margin-bottom:10px; }
+  #load .bar{ height:3px; border-radius:2px; background:#e0e4ea; overflow:hidden; }
+  #load .fill{ height:100%; width:0%; background:var(--acc); transition:width .18s ease; }
+  #load .pct{ margin-top:8px; font:12px ui-monospace,Menlo,monospace; color:#6b7280; }
+  #err{ position:fixed; inset:0; display:none; place-items:center; padding:28px;
+        background:#ffffff; z-index:40; text-align:center; }
+  #err.show{ display:grid; }
+  #err code{ font:13px ui-monospace,Menlo,monospace; color:#c0392b; }
+  #dot{ position:fixed; left:50%; top:50%; width:5px; height:5px; margin:-2.5px 0 0 -2.5px;
+        border-radius:50%; background:#111; opacity:.55; pointer-events:none; z-index:5;
+        box-shadow:0 0 0 1px rgba(255,255,255,.7); display:none; }
+  #dot.on{ display:block; }
+  #modeBtn{ position:fixed; right:14px; top:14px; z-index:12; display:none;
+            padding:11px 16px; border-radius:10px; cursor:pointer;
+            border:1px solid rgba(0,0,0,.18);
+            background:rgba(255,255,255,.86); color:var(--fg);
+            font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+  #modeBtn.on{ display:block; }
+  #modeBtn b{ color:var(--acc); }
+  #hud{ position:fixed; left:12px; bottom:10px; z-index:6; pointer-events:none;
+        font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; color:#6b7280; }
+  #hud b{ color:#3a4150; font-weight:500; }
+  #warn{ position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:15;
+         max-width:min(560px,92vw); padding:10px 16px; border-radius:10px;
+         background:rgba(120,50,20,.92); border:1px solid rgba(255,160,90,.4);
+         color:#ffe2cc; font-size:13px; line-height:1.45; display:none; }
+  #warn.show{ display:block; }
+  /* экранные кнопки: слева — движение, справа — поворот */
+  #pad, #turnpad{ position:fixed; bottom:18px; z-index:14; display:grid; gap:6px;
+                  touch-action:none; user-select:none; }
+  #pad{ left:18px; grid-template-columns:repeat(3,54px); grid-template-rows:repeat(3,54px); }
+  #turnpad{ right:18px; grid-template-columns:repeat(2,54px); grid-template-rows:repeat(2,54px); }
+  #pad button, #turnpad button{
+      width:54px; height:54px; padding:0; border-radius:12px; cursor:pointer;
+      border:1px solid rgba(0,0,0,.25); background:rgba(255,255,255,.9);
+      color:#14161c; font:20px/1 system-ui,sans-serif; touch-action:none; }
+  #pad button:active, #turnpad button:active,
+  #pad button.down, #turnpad button.down{ background:#d8e4ff; }
+  #pad .u{ grid-area:1/2; } #pad .l{ grid-area:2/1; }
+  #pad .r{ grid-area:2/3; } #pad .d{ grid-area:3/2; }
+</style>
+</head>
+<body>
+<div id="dot"></div>
+<div id="hud"></div>
+<div id="warn"></div>
+<button id="modeBtn">Камера: <b>пол</b></button>
+<div id="pad">
+  <button class="u" data-act="fwd" aria-label="вперёд">▲</button>
+  <button class="l" data-act="left" aria-label="влево">◀</button>
+  <button class="r" data-act="right" aria-label="вправо">▶</button>
+  <button class="d" data-act="back" aria-label="назад">▼</button>
+</div>
+<div id="turnpad">
+  <button data-act="turnL" aria-label="повернуть влево">↺</button>
+  <button data-act="turnR" aria-label="повернуть вправо">↻</button>
+  <button data-act="lookUp" aria-label="вверх">↑</button>
+  <button data-act="lookDown" aria-label="вниз">↓</button>
+</div>
+<div id="load">
+  <div class="wrap">
+    <div class="label">Загрузка помещения…</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="pct" id="pct">0%</div>
+  </div>
+</div>
+<div id="hint" class="hidden">
+  <div class="card">
+    <h1>Проход по помещению</h1>
+    <div class="keys" id="hintKeys"></div>
+    <button class="cta" id="start">Начать</button>
+  </div>
+</div>
+<div id="err">
+  <div>
+    <p style="font-size:17px;margin:0 0 10px">Не удалось загрузить модель</p>
+    <p style="color:#5a6070;font-size:14px;margin:0">
+      Положите файл <code>room.glb</code> рядом с этим <code>index.html</code><br>
+      и откройте страницу с сервера.
+    </p>
+    <p style="color:#6b7280;font-size:12px;margin:18px 0 0" id="errMsg"></p>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+/* ═══════════════════════════ настройки ═══════════════════════════ */
+
+const MODEL      = 'room.glb';
+const EYE        = 1.62;    // высота глаз, м
+const RADIUS     = 0.22;    // радиус игрока, м
+const WALK       = 2.2;     // м/с
+const RUN        = 4.5;
+const GRAVITY    = 9.8;
+const JUMP       = 3.4;
+const FLY_SPEED  = 3.0;     // м/с — скорость полёта
+const SENS_MOUSE = 0.0022;
+const SENS_TOUCH = 0.0040;
+
+/* если модель в мм и её не уменьшили — масштаб задаётся здесь вручную */
+const AUTO_FIX_SCALE = true;
+
+const isTouch = matchMedia('(pointer: coarse)').matches;
+
+/* ═══════════════════════════ рендерер ═══════════════════════════ */
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 15;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xffffff);
+scene.fog = new THREE.Fog(0xffffff, 40, 120);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 400);
+camera.rotation.order = 'YXZ';
+
+/* Свет. Помещения из Компаса приходят без источников света, а glTF их
+   всё равно не переносит — поэтому светим из кода.
+   Яркость можно менять клавишами [ и ] — крутится общая экспозиция. */
+const hemi = new THREE.HemisphereLight(0xffffff, 0xc2c8d4, 5.5);
+scene.add(hemi);
+scene.add(new THREE.AmbientLight(0xffffff, 3.5));
+
+const key = new THREE.DirectionalLight(0xffffff, 4.0);
+key.position.set(6, 12, 8);
+scene.add(key);
+const key2 = new THREE.DirectionalLight(0xffffff, 3.0);
+key2.position.set(-7, 10, -6);
+scene.add(key2);
+const fill = new THREE.DirectionalLight(0xdfe6ff, 2.0);
+fill.position.set(0, 6, 0);
+fill.target.position.set(0, 0, 0);
+scene.add(fill);
+scene.add(fill.target);
+
+/* ФОНАРИК: светит от глаз туда, куда смотрите. В помещении без
+   запечённого света это главный источник видимости.
+   Вкл/выкл — клавиша L. */
+const lamp = new THREE.PointLight(0xfff4e0, 40, 40, 1.2);
+lamp.position.set(0, 0, 0.15);
+camera.add(lamp);
+scene.add(camera);   // без этого свет от камеры не работает
+
+/* ═══════════════════════════ состояние игрока ═══════════════════════════ */
+
+const feet = new THREE.Vector3(0, 0.02, 1.2);
+const spawn = feet.clone();
+let yaw = 0, pitch = 0, vy = 0, onGround = false;
+let yawS = 0, pitchS = 0;   // сглаженные углы — по ним и камера, и шаг
+let colliders = [];
+let floorMeshes = [];   // вся геометрия — по ней ищем пол
+let darkened = 0;       // сколько материалов пришлось осветлить
+let floorFound = false;
+let floorBase = null;   // уровень пола — ниже падать нельзя
+let floorLevel = 0;     // ровный пол: одна высота на всё помещение
+let ceilingY = null;    // верх модели — уровень «потолка»
+let ceilB = null;       // границы крыши {minX,maxX,minZ,maxZ}
+let flyB = null;        // границы полёта {minX,maxX,minZ,maxZ,minY,maxY}
+let flyStart = null;    // откуда начинается полёт
+let mode = 'floor';     // 'floor' | 'ceiling' | 'fly'
+const MODE_NAMES = { floor: 'пол', ceiling: 'потолок', fly: 'полёт' };
+let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
+let wallsTransparent = true;
+let doorMeshesRef = [];   // дверные полотна — сквозь них можно пройти
+
+const $load = document.getElementById('load');
+const $fill = document.getElementById('fill');
+const $pct  = document.getElementById('pct');
+const $hint = document.getElementById('hint');
+const $keys = document.getElementById('hintKeys');
+const $err  = document.getElementById('err');
+const $warn = document.getElementById('warn');
+const $modeBtn = document.getElementById('modeBtn');
+
+$keys.innerHTML = isTouch
+  ? `<div>Кнопки слева — идти</div><div>Кнопки справа — поворот</div><div>Палец по экрану — обзор</div>`
+  : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
+     <div><kbd>мышь</kbd> смотреть</div>
+     <div><kbd>Shift</kbd> бежать</div>
+     <div><kbd>Space</kbd> прыжок &nbsp; <kbd>Q</kbd> вниз (в полёте)</div>
+     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> режим камеры &nbsp; <kbd>Esc</kbd> выйти</div>`;
+
+const draco = new DRACOLoader()
+  .setDecoderPath('https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/');
+
+const loader = new GLTFLoader().setDRACOLoader(draco);
+const clock  = new THREE.Clock();
+let ready = false;
+
+/* ═══════════════════════════ вспомогательные лучи ═══════════════════════════ */
+
+const rayDown = new THREE.Raycaster();
+const DOWN = new THREE.Vector3(0, -1, 0);
+const _v = new THREE.Vector3();
+
+/* высота пола под точкой (x, z), если смотреть вниз с высоты fromY */
+function floorUnder(x, z, fromY, far) {
+  rayDown.set(_v.set(x, fromY, z), DOWN);
+  rayDown.far = far;
+  const targets = floorMeshes.length ? floorMeshes : colliders;
+  const hit = rayDown.intersectObjects(targets, false)[0];
+  return hit ? hit.point.y : null;
+}
+
+/* Самая нижняя поверхность на вертикальной линии — это и есть пол.
+   Луч сверху сначала попадает в потолок, поэтому берём НЕ первый хит,
+   а минимальный по высоте из всех попаданий. */
+function floorBottom(x, z, fromY, far) {
+  rayDown.set(_v.set(x, fromY, z), DOWN);
+  rayDown.far = far;
+  const targets = floorMeshes.length ? floorMeshes : colliders;
+  const hits = rayDown.intersectObjects(targets, false);
+  let lowest = null;
+  for (const h of hits) {
+    if (lowest === null || h.point.y < lowest) lowest = h.point.y;
+  }
+  return lowest;
+}
+
+/* есть ли вокруг точки свободное место: не стоим ли внутри стены или мебели */
+const _d2 = new THREE.Vector3();
+function hasClearance(x, y, z) {
+  for (const h of [0.45, 0.95]) {
+    for (const d of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      rayDown.set(_v.set(x, y + h, z), _d2.set(d[0], 0, d[1]));
+      rayDown.far = RADIUS + 0.08;
+      if (rayDown.intersectObjects(colliders, false).length) return false;
+    }
+  }
+  return true;
+}
+
+/* ═══════════════════════════ поиск пола и старта ═══════════════════════════ */
+
+/*
+  Ищем пол автоматически:
+   - берём габаритный ящик модели
+   - бросаем лучи вниз из нескольких точек внутри
+   - выбираем самую нижнюю найденную поверхность — это и есть пол
+  Если ничего не нашли — создаём страховочную плоскость, чтобы игрок не падал.
+*/
+/* Если в модели пола нет — строим его сами. Тонкая плоскость по низу
+   габарита, видимая, из того же материала, что и стены по цвету. */
+function makeFloorPlane(box) {
+  const size = box.getSize(new THREE.Vector3());
+  const geo = new THREE.PlaneGeometry(Math.max(size.x, 1), Math.max(size.z, 1));
+  const mat = new THREE.MeshStandardMaterial({
+    color: 0x9a8468, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
+  });
+  const m = new THREE.Mesh(geo, mat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
+  m.name = 'auto_floor';
+  m.receiveShadow = true;
+  scene.add(m);
+  if (colliders) colliders.push(m);
+  if (floorMeshes) floorMeshes.push(m);
+  console.warn(`[walker] в модели пола нет — построил свой на Y=${box.min.y.toFixed(2)}`);
+  return m;
+}
+
+function findSpawn(root) {
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+
+  const top = box.max.y - 0.05;
+  const far = size.y + 1.0;
+
+  const probes = [[center.x, center.z]];
+  for (const fx of [0.25, 0.5, 0.75]) {
+    for (const fz of [0.25, 0.5, 0.75]) {
+      probes.push([box.min.x + size.x * fx, box.min.z + size.z * fz]);
+    }
+  }
+
+  const cands = [];
+  for (const [x, z] of probes) {
+    const y = floorBottom(x, z, top, far);
+    if (y === null) continue;
+    cands.push({ x, y, z });
+  }
+  cands.sort((a, b) => a.y - b.y);
+
+  console.info(`[walker] модель по Y: ${box.min.y.toFixed(2)} … ${box.max.y.toFixed(2)} ` +
+               `(высота ${size.y.toFixed(2)} м)`);
+  console.info('[walker] пробы пола: ' + (cands.length ? cands.map(c =>
+      `(${c.x.toFixed(1)},${c.z.toFixed(1)})→${c.y.toFixed(2)}` +
+      (hasClearance(c.x, c.y, c.z) ? '' : ' занято')
+    ).join(' | ') : 'ни одна не попала'));
+
+  /* пол не может быть выше нижней трети модели */
+  const floorCeil = box.min.y + size.y * 0.35;
+  const low = cands.filter(c => c.y <= floorCeil);
+  const pick = (arr) => arr.find(c => hasClearance(c.x, c.y, c.z)) || arr[0] || null;
+
+  let best = pick(low);
+
+  if (!best) {
+    /* Пола в модели нет — строим. */
+    makeFloorPlane(box);
+    floorFound = false;
+    floorBase = box.min.y;
+    feet.set(center.x, box.min.y + 0.02, center.z);
+    spawn.copy(feet);
+
+    /* если центр занят мебелью — ищем свободную точку */
+    for (const [x, z] of probes) {
+      if (hasClearance(x, box.min.y, z)) { feet.set(x, box.min.y + 0.02, z); spawn.copy(feet); break; }
+    }
+
+    $warn.classList.add('show');
+    $warn.textContent = 'В модели не было пола — построен автоматический пол. ' +
+                        'Если он виден неправильно, сообщите.';
+    setTimeout(() => $warn.classList.remove('show'), 6000);
+    return;
+  }
+
+  floorFound = true;
+  floorBase = best.y;
+  feet.set(best.x, best.y + 0.02, best.z);
+  spawn.copy(feet);
+  console.info(`[walker] пол найден на Y=${best.y.toFixed(2)}, старт ` +
+               `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
+}
+
+/* Стеклянные стены: включаем прозрачность всей модели.
+   Клавиша T переключает. */
+function applyXray(on) {
+  wallsTransparent = on;
+  for (const o of wallMeshes) {
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      mat.transparent = on;
+      mat.opacity     = on ? 0.22 : 1;
+      mat.depthWrite  = !on;
+      mat.needsUpdate = true;
+    }
+  }
+}
+
+/* Переключение «камера на полу / камера на потолке». */
+function setMode(m) {
+  if (m === 'ceiling' && ceilingY === null) return;
+  if (m === 'fly' && flyB === null) return;
+
+  mode = m;
+  vy = 0;
+
+  if (m === 'ceiling') {
+    /* ставим на крышу, не выходя за её границы */
+    feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x));
+    feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z));
+    feet.y = ceilingY;
+  } else if (m === 'fly') {
+    /* поднимаем над объектом и смотрим вниз */
+    feet.copy(flyStart);
+    pitch = -0.35;
+  } else {
+    feet.copy(spawn);
+  }
+
+  $modeBtn.innerHTML = 'Камера: <b>' + MODE_NAMES[mode] + '</b>';
+  console.info('[walker] камера: ' + MODE_NAMES[mode]);
+}
+
+function cycleMode() {
+  const next = mode === 'floor' ? 'ceiling' : (mode === 'ceiling' ? 'fly' : 'floor');
+  setMode(next);
+}
+
+/* ═══════════════════════════ загрузка модели ═══════════════════════════ */
+
+loader.load(MODEL, (gltf) => {
+  const root = gltf.scene;
+
+  /* --- авто-масштаб: CAD часто приходит в миллиметрах --- */
+  if (AUTO_FIX_SCALE) {
+    const b0 = new THREE.Box3().setFromObject(root);
+    const s0 = b0.getSize(new THREE.Vector3());
+    const biggest = Math.max(s0.x, s0.y, s0.z);
+    if (biggest > 200) {
+      root.scale.multiplyScalar(0.001);
+      root.updateMatrixWorld(true);
+      console.info(`[walker] модель была ${biggest.toFixed(0)} ед. — уменьшил в 1000 раз`);
+    } else if (biggest < 0.2 && biggest > 0) {
+      root.scale.multiplyScalar(1000);
+      root.updateMatrixWorld(true);
+      console.info('[walker] модель была слишком мелкой — увеличил в 1000 раз');
+    }
+  }
+
+  const meshes = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = true;
+    o.geometry.computeBoundingSphere();
+
+    /* DoubleSide: луч видит обе стороны грани, стены не пропадают изнутри.
+       Это лечит и «невидимые стены», и провал сквозь пол. */
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      if (!m) continue;
+      m.side = THREE.DoubleSide;
+
+      /* модели из Компаса приходят с почти чёрными цветами — подтягиваем */
+      if (m.color) {
+        const c = m.color;
+        const lum = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b;
+        if (lum < 0.25) {
+          const k = Math.min(0.25 / Math.max(lum, 0.02), 6);
+          c.multiplyScalar(k);
+          darkened++;
+        }
+      }
+    }
+
+    meshes.push(o);
+  });
+
+  /* ── двери: тонкая высокая панель (толщина < 0.7 м, ширина < 1.6 м) ──
+     Стены в модели крупные и толстые, поэтому сюда не попадают. */
+  const doorMeshes = [];
+  for (const o of meshes) {
+    const mb = new THREE.Box3().setFromObject(o);
+    const ms = mb.getSize(new THREE.Vector3());
+    const thin   = Math.min(ms.x, ms.z) < 0.7;
+    const narrow = Math.max(ms.x, ms.z) < 1.6;
+    if (ms.y > 1.6 && thin && narrow) doorMeshes.push(o);
+  }
+
+  /* материалы клонируем — они могут быть общими у нескольких мешей */
+  for (const o of meshes) {
+    o.material = Array.isArray(o.material)
+      ? o.material.map(m => (m ? m.clone() : m))
+      : (o.material ? o.material.clone() : o.material);
+  }
+
+  wallMeshes   = meshes;        // «стеклянными» делаем всю модель — стены точно попадут
+  doorMeshesRef = doorMeshes;   // эти меши ещё и не мешают ходить
+  applyXray(true);
+  console.info(`[walker] мешей модели: ${meshes.length}, дверей (проходимых): ${doorMeshes.length}`);
+
+  /* col_* прячем и НЕ используем: это грубые коробки по габариту объекта,
+     из-за них пола нет, а дверные проёмы зашиты наглухо. Считаем столкновения
+     по настоящей геометрии — точнее и пол никуда не денется. */
+  const colMeshes = meshes.filter(m => m.name.startsWith('col_'));
+  colMeshes.forEach(m => { m.visible = false; });
+
+  colliders = meshes.filter(m => !m.name.startsWith('col_') && !doorMeshesRef.includes(m));
+  if (!colliders.length) colliders = meshes;
+  floorMeshes = colliders;
+
+  scene.add(root);
+  root.updateMatrixWorld(true);
+
+  /* --- пол и точка старта --- */
+  {
+    const wb = new THREE.Box3().setFromObject(root);
+    const ws = wb.getSize(new THREE.Vector3());
+    const wc = wb.getCenter(new THREE.Vector3());
+
+    /* Пол — это низ модели. Никаких лучей: так ошибиться нельзя. */
+    floorLevel = wb.min.y;
+    floorBase  = wb.min.y;
+
+    /* верх модели — «потолок», по нему можно ходить */
+    ceilingY = wb.max.y;
+    ceilB = { minX: wb.min.x + 0.08, maxX: wb.max.x - 0.08,
+              minZ: wb.min.z + 0.08, maxZ: wb.max.z - 0.08 };
+
+    /* полёт: над объектом, с запасом в стороны и вверх */
+    flyB = { minX: wb.min.x - 3, maxX: wb.max.x + 3,
+             minZ: wb.min.z - 3, maxZ: wb.max.z + 3,
+             minY: wb.min.y + 0.2, maxY: wb.max.y + 15 };
+    flyStart = new THREE.Vector3(wc.x, wb.max.y + 1.2, wc.z);
+
+    /* Есть ли в модели настоящая поверхность пола у самого низа? */
+    let hasFloor = false;
+    for (const [fx, fz] of [[0.5,0.5],[0.25,0.25],[0.75,0.75],[0.25,0.75],[0.75,0.25],[0.5,0.2],[0.5,0.8]]) {
+      const y = floorBottom(wb.min.x + ws.x * fx, wb.min.z + ws.z * fz, wb.max.y - 0.05, ws.y + 1.0);
+      if (y !== null && Math.abs(y - wb.min.y) < 0.15) { hasFloor = true; break; }
+    }
+    if (!hasFloor) makeFloorPlane(wb);
+    floorFound = true;
+
+    /* Старт — ближе к центру, но там, где есть свободное место. */
+    let sx = wc.x, sz = wc.z, bestD = Infinity;
+    for (let i = 0; i <= 8; i++) {
+      for (let j = 0; j <= 8; j++) {
+        const x = wb.min.x + ws.x * (0.12 + 0.76 * i / 8);
+        const z = wb.min.z + ws.z * (0.12 + 0.76 * j / 8);
+        if (!hasClearance(x, floorLevel, z)) continue;
+        const d = (x - wc.x) * (x - wc.x) + (z - wc.z) * (z - wc.z);
+        if (d < bestD) { bestD = d; sx = x; sz = z; }
+      }
+    }
+    feet.set(sx, floorLevel + 0.02, sz);
+    spawn.copy(feet);
+    console.info(`[walker] пол на Y=${floorLevel.toFixed(2)}, старт (${sx.toFixed(2)}, ${sz.toFixed(2)})`);
+  }
+
+  ready = true;
+  $load.classList.add('hidden');
+  $hint.classList.remove('hidden');
+  $modeBtn.classList.add('on');
+
+  const b = new THREE.Box3().setFromObject(root);
+  const s = b.getSize(new THREE.Vector3());
+  console.info(
+    `[walker] мешей: ${meshes.length}, коллайдеров: ${colliders.length}` +
+    ` (вся геометрия; скрыто col_*-коробок: ${colMeshes.length}; ` +
+    `осветлено материалов: ${darkened})` +
+    `, габариты ${s.x.toFixed(1)}×${s.y.toFixed(1)}×${s.z.toFixed(1)} м`
+  );
+},
+(ev) => {
+  if (ev.lengthComputable) {
+    const p = Math.round(ev.loaded / ev.total * 100);
+    $fill.style.width = p + '%';
+    $pct.textContent  = p + '%';
+  } else {
+    $pct.textContent = (ev.loaded / 1048576).toFixed(1) + ' МБ';
+  }
+},
+(err) => {
+  $load.classList.add('hidden');
+  $err.classList.add('show');
+  document.getElementById('errMsg').textContent = String(err?.message || err);
+  console.error(err);
+});
+
+/* ═══════════════════════════ управление: обзор ═══════════════════════════ */
+
+const canvas = renderer.domElement;
+let dragging = false, lastX = 0, lastY = 0;
+
+function look(dx, dy, sens) {
+  /* крупные скачки мыши (pointer lock иногда даёт их) режем, чтобы не дёргалось */
+  dx = Math.max(-400, Math.min(400, dx));
+  dy = Math.max(-400, Math.min(400, dy));
+  yaw   -= dx * sens;
+  pitch -= dy * sens;
+  pitch  = Math.max(-1.45, Math.min(1.45, pitch));
+  /* убираем накопление угла, чтобы не терялась точность на длинной сессии */
+  if (yaw > Math.PI)  yaw -= Math.PI * 2;
+  if (yaw < -Math.PI) yaw += Math.PI * 2;
+}
+
+function lockMouse() {
+  if (isTouch) return;
+  try {
+    const p = canvas.requestPointerLock({ unadjustedMovement: true });
+    if (p && p.catch) p.catch(() => canvas.requestPointerLock());
+  } catch (e) { canvas.requestPointerLock(); }
+}
+
+document.getElementById('start').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!isTouch) lockMouse();
+  else $hint.classList.add('hidden');
+});
+$hint.addEventListener('click', () => {
+  if (!isTouch) lockMouse();
+  else $hint.classList.add('hidden');
+});
+$modeBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  cycleMode();
+});
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  $hint.classList.toggle('hidden', locked);
+  document.getElementById('dot').classList.toggle('on', locked);
+});
+
+let mdx = 0, mdy = 0;
+document.addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement !== canvas) return;
+  mdx += e.movementX;
+  mdy += e.movementY;
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || document.pointerLockElement === canvas) return;
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+});
+addEventListener('pointerup', () => dragging = false);
+addEventListener('pointermove', (e) => {
+  if (!dragging || e.pointerType === 'touch') return;
+  look(e.clientX - lastX, e.clientY - lastY, SENS_MOUSE);
+  lastX = e.clientX; lastY = e.clientY;
+});
+
+/* ═══════════════════════════ управление: касания ═══════════════════════════ */
+
+const lookT  = { id:null, x:0, y:0 };
+
+canvas.addEventListener('touchstart', (e) => {
+  for (const t of e.changedTouches) {
+    if (lookT.id === null) { lookT.id = t.identifier; lookT.x = t.clientX; lookT.y = t.clientY; }
+  }
+  e.preventDefault();
+}, { passive:false });
+
+canvas.addEventListener('touchmove', (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookT.id) {
+      look(t.clientX - lookT.x, t.clientY - lookT.y, SENS_TOUCH);
+      lookT.x = t.clientX; lookT.y = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive:false });
+
+function endTouch(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier === lookT.id) lookT.id = null;
+  }
+}
+canvas.addEventListener('touchend', endTouch);
+canvas.addEventListener('touchcancel', endTouch);
+
+/* ── экранные кнопки: движение и поворот (видны всегда) ── */
+const btn = { fwd:0, back:0, left:0, right:0, turnL:0, turnR:0, lookUp:0, lookDown:0 };
+for (const el of document.querySelectorAll('#pad button, #turnpad button')) {
+  const act = el.dataset.act;
+  const press   = (e) => { e.preventDefault(); btn[act] = 1; el.classList.add('down'); };
+  const release = () => { btn[act] = 0; el.classList.remove('down'); };
+  el.addEventListener('pointerdown', press);
+  el.addEventListener('pointerup', release);
+  el.addEventListener('pointerleave', release);
+  el.addEventListener('pointercancel', release);
+  el.addEventListener('contextmenu', (e) => e.preventDefault());
+}
+
+/* ═══════════════════════════ клавиатура ═══════════════════════════ */
+
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  if (e.code === 'KeyR') { feet.copy(mode === 'fly' ? flyStart : spawn); vy = 0; }
+  if (e.code === 'KeyC') cycleMode();
+  if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
+  if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
+  if (e.code === 'KeyT') {
+    applyXray(!wallsTransparent);
+    console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
+  }
+  if (e.code === 'KeyL') {
+    lamp.visible = !lamp.visible;
+    console.info('[walker] фонарик: ' + (lamp.visible ? 'вкл' : 'выкл'));
+  }
+});
+addEventListener('keyup',  (e) => keys.delete(e.code));
+addEventListener('blur',   () => keys.clear());
+
+const has = (...codes) => codes.some(c => keys.has(c));
+
+/* ═══════════════════════════ физика ═══════════════════════════ */
+
+const ray = new THREE.Raycaster();
+ray.near = 0;
+const _o = new THREE.Vector3(), _d = new THREE.Vector3();
+const RAY_HEIGHTS = [0.45, 0.95];
+
+function obstacleDist(axis, sign, len) {
+  let best = Infinity;
+  for (const h of RAY_HEIGHTS) {
+    _o.set(feet.x, feet.y + h, feet.z);
+    _d.set(0, 0, 0); _d[axis] = sign;
+    ray.set(_o, _d);
+    ray.far = len + RADIUS;
+    const hit = ray.intersectObjects(colliders, false)[0];
+    if (hit && hit.distance < best) best = hit.distance;
+  }
+  return best;
+}
+
+function moveAxis(axis, dist) {
+  if (Math.abs(dist) < 1e-7) return;
+  const sign = Math.sign(dist);
+  const d = obstacleDist(axis, sign, Math.abs(dist));
+  const allowed = d === Infinity ? Math.abs(dist) : Math.max(0, d - RADIUS);
+  feet[axis] += sign * Math.min(Math.abs(dist), allowed);
+}
+
+function floorY() {
+  /* Пол ровный и на одной высоте: лучем искать нечего, провалиться некуда. */
+  return floorLevel;
+}
+
+/* ═══════════════════════════ цикл ═══════════════════════════ */
+
+let fpsAcc = 0, fpsN = 0, fps = 0;
+const $hud = document.getElementById('hud');
+
+const MAX_PR = Math.min(devicePixelRatio, 2);
+let pr = Math.min(devicePixelRatio, 1.5);
+renderer.setPixelRatio(pr);
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  /* плавное доворачивание: камера догоняет цель, а не прыгает */
+  const k = 1 - Math.exp(-dt * 60);
+  yawS   += (yaw   - yawS)   * k;
+  pitchS += (pitch - pitchS) * k;
+
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc >= 0.5) { fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+
+  /* мышиный ввод копим за кадр и применяем один раз — иначе дёргается */
+  if (mdx || mdy) { look(mdx, mdy, SENS_MOUSE); mdx = 0; mdy = 0; }
+
+  const locked = document.pointerLockElement === canvas;
+
+  const btnAny = btn.fwd || btn.back || btn.left || btn.right ||
+                 btn.turnL || btn.turnR || btn.lookUp || btn.lookDown;
+
+  if (ready && (locked || isTouch || btnAny)) {
+    let fwd = 0, str = 0;
+    if (has('KeyW','ArrowUp'))    fwd += 1;
+    if (has('KeyS','ArrowDown'))  fwd -= 1;
+    if (has('KeyD','ArrowRight')) str += 1;
+    if (has('KeyA','ArrowLeft'))  str -= 1;
+
+    fwd += btn.fwd - btn.back;
+    str += btn.right - btn.left;
+
+    /* поворот экранными кнопками */
+    if (btn.turnL) yaw += 1.8 * dt;
+    if (btn.turnR) yaw -= 1.8 * dt;
+    if (btn.lookUp)   pitch = Math.min(1.45, pitch + 1.2 * dt);
+    if (btn.lookDown) pitch = Math.max(-1.45, pitch - 1.2 * dt);
+
+    const mag = Math.hypot(fwd, str);
+    if (mag > 1) { fwd /= mag; str /= mag; }
+
+    if (mode === 'fly') {
+      /* ПОЛЁТ: летим куда смотрим, без гравитации и без столкновений */
+      const spd = (has('ShiftLeft','ShiftRight') ? RUN : FLY_SPEED) * dt;
+      const cp = Math.cos(pitchS), sp = Math.sin(pitchS);
+      const fx = -Math.sin(yawS) * cp, fz = -Math.cos(yawS) * cp;
+      const rx =  Math.cos(yawS),      rz = -Math.sin(yawS);
+
+      feet.x += (fx * fwd + rx * str) * spd;
+      feet.y +=  sp * fwd * spd;
+      feet.z += (fz * fwd + rz * str) * spd;
+
+      if (has('Space')) feet.y += spd;                  // вверх
+      if (has('KeyQ'))  feet.y -= spd;                  // вниз
+
+      /* не улетаем в бесконечность */
+      feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x));
+      feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z));
+      feet.y = Math.max(flyB.minY, Math.min(flyB.maxY, feet.y));
+      vy = 0;
+      onGround = false;
+
+    } else if (mag > 0.08) {
+      const spd = (has('ShiftLeft','ShiftRight') ? RUN : WALK) * Math.min(mag, 1) * dt;
+      const s = Math.sin(yawS), c = Math.cos(yawS);
+      const dx = (-s * fwd + c * str) * spd;
+      const dz = (-c * fwd - s * str) * spd;
+      if (mode === 'ceiling') {
+        /* на потолке: ходим по крыше, за её край не пускаем */
+        feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x + dx));
+        feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z + dz));
+      } else {
+        moveAxis('x', dx);
+        moveAxis('z', dz);
+      }
+    }
+
+    if (mode === 'ceiling') {
+      feet.y = ceilingY;
+      vy = 0;
+      onGround = false;
+    } else if (mode === 'floor') {
+      const fl = floorY();
+      onGround = fl !== null && feet.y - fl < 0.06;
+
+      if (onGround && has('Space')) { vy = JUMP; onGround = false; }
+
+      vy -= GRAVITY * dt;
+      feet.y += vy * dt;
+
+      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
+      else if (fl === null && floorBase !== null && feet.y < floorBase) {
+        feet.y = floorBase; vy = 0; onGround = true;
+      }
+
+      /* выпал из мира — вернуть на старт */
+      if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
+    }
+
+    camera.position.set(feet.x, feet.y + EYE, feet.z);
+    camera.rotation.set(pitchS, yawS, 0);
+  }
+
+  renderer.render(scene, camera);
+
+  if (ready) {
+    $hud.innerHTML =
+      `<b>FPS</b> ${fps} &nbsp; <b>X</b> ${feet.x.toFixed(1)} ` +
+      `<b>Y</b> ${feet.y.toFixed(1)} <b>Z</b> ${feet.z.toFixed(1)}` +
+      (floorFound ? '' : ' &nbsp; <b>пол:</b> нет') +
+      ` &nbsp; <b>камера:</b> ${MODE_NAMES[mode]}`;
+  }
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(pr);
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+addEventListener('orientationchange', () => setTimeout(() => dispatchEvent(new Event('resize')), 200));
+</script>
+</body>
+</html>
