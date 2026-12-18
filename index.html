@@ -56,19 +56,16 @@
          background:rgba(120,50,20,.92); border:1px solid rgba(255,160,90,.4);
          color:#ffe2cc; font-size:13px; line-height:1.45; display:none; }
   #warn.show{ display:block; }
-  /* экранные кнопки: слева — движение, справа — поворот */
-  #pad, #turnpad{ position:fixed; bottom:18px; z-index:14; display:grid; gap:6px;
-                  touch-action:none; user-select:none; }
-  #pad{ left:18px; grid-template-columns:repeat(3,54px); grid-template-rows:repeat(3,54px); }
-  #turnpad{ right:18px; grid-template-columns:repeat(2,54px); grid-template-rows:repeat(2,54px); }
-  #pad button, #turnpad button{
-      width:54px; height:54px; padding:0; border-radius:12px; cursor:pointer;
-      border:1px solid rgba(0,0,0,.25); background:rgba(255,255,255,.9);
-      color:#14161c; font:20px/1 system-ui,sans-serif; touch-action:none; }
-  #pad button:active, #turnpad button:active,
-  #pad button.down, #turnpad button.down{ background:#d8e4ff; }
-  #pad .u{ grid-area:1/2; } #pad .l{ grid-area:2/1; }
-  #pad .r{ grid-area:2/3; } #pad .d{ grid-area:3/2; }
+  /* джойстики: круг, внутри — тёмный круг-ползунок */
+  .stick{ position:fixed; bottom:22px; width:120px; height:120px; z-index:14;
+          border-radius:50%; border:2px solid rgba(0,0,0,.35);
+          background:rgba(255,255,255,.35); touch-action:none; user-select:none; }
+  #pad{ left:22px; }
+  #lookpad{ right:22px; }
+  .stick .knob{ position:absolute; left:50%; top:50%; width:52px; height:52px;
+                margin:-26px 0 0 -26px; border-radius:50%; background:#16181f;
+                box-shadow:0 1px 4px rgba(0,0,0,.35); pointer-events:none;
+                transition:transform .06s linear; }
 </style>
 </head>
 <body>
@@ -76,18 +73,8 @@
 <div id="hud"></div>
 <div id="warn"></div>
 <button id="modeBtn">Камера: <b>пол</b></button>
-<div id="pad">
-  <button class="u" data-act="fwd" aria-label="вперёд">▲</button>
-  <button class="l" data-act="left" aria-label="влево">◀</button>
-  <button class="r" data-act="right" aria-label="вправо">▶</button>
-  <button class="d" data-act="back" aria-label="назад">▼</button>
-</div>
-<div id="turnpad">
-  <button data-act="turnL" aria-label="повернуть влево">↺</button>
-  <button data-act="turnR" aria-label="повернуть вправо">↻</button>
-  <button data-act="lookUp" aria-label="вверх">↑</button>
-  <button data-act="lookDown" aria-label="вниз">↓</button>
-</div>
+<div id="pad" class="stick"><div class="knob"></div></div>
+<div id="lookpad" class="stick"><div class="knob"></div></div>
 <div id="load">
   <div class="wrap">
     <div class="label">Загрузка помещения…</div>
@@ -221,7 +208,7 @@ const $warn = document.getElementById('warn');
 const $modeBtn = document.getElementById('modeBtn');
 
 $keys.innerHTML = isTouch
-  ? `<div>Кнопки слева — идти</div><div>Кнопки справа — поворот</div><div>Палец по экрану — обзор</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -671,38 +658,44 @@ function endTouch(e) {
 canvas.addEventListener('touchend', endTouch);
 canvas.addEventListener('touchcancel', endTouch);
 
-/* ── экранные кнопки: движение и поворот (видны всегда) ── */
-const btn = { fwd:0, back:0, left:0, right:0, turnL:0, turnR:0, lookUp:0, lookDown:0 };
-for (const el of document.querySelectorAll('#pad button, #turnpad button')) {
-  const act = el.dataset.act;
-  const press   = (e) => { e.preventDefault(); btn[act] = 1; el.classList.add('down'); };
-  const release = () => { btn[act] = 0; el.classList.remove('down'); };
-  el.addEventListener('pointerdown', press);
-  el.addEventListener('pointerup', release);
-  el.addEventListener('pointerleave', release);
-  el.addEventListener('pointercancel', release);
-  el.addEventListener('contextmenu', (e) => e.preventDefault());
+/* ── джойстики: слева — движение, справа — поворот (видны всегда) ── */
+const stickMove = { el: document.getElementById('pad'),     knob: null, id:null, x:0, y:0 };
+const stickLook = { el: document.getElementById('lookpad'), knob: null, id:null, x:0, y:0 };
+stickMove.knob = stickMove.el.querySelector('.knob');
+stickLook.knob = stickLook.el.querySelector('.knob');
+
+function stickSetup(s) {
+  const apply = (e) => {
+    const r = s.el.getBoundingClientRect();
+    const cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+    let dx = e.clientX - cx, dy = e.clientY - cy;
+    const len = Math.hypot(dx, dy), max = r.width / 2;
+    if (len > max) { dx = dx / len * max; dy = dy / len * max; }
+    s.x = dx / max; s.y = dy / max;
+    s.knob.style.transform = `translate(${dx}px,${dy}px)`;
+  };
+  s.el.addEventListener('pointerdown', (e) => {
+    e.preventDefault();
+    s.id = e.pointerId;
+    s.el.setPointerCapture?.(e.pointerId);
+    apply(e);
+  });
+  s.el.addEventListener('pointermove', (e) => {
+    if (s.id !== e.pointerId) return;
+    e.preventDefault();
+    apply(e);
+  });
+  const end = (e) => {
+    if (s.id !== e.pointerId) return;
+    s.id = null; s.x = 0; s.y = 0;
+    s.knob.style.transform = 'translate(0,0)';
+  };
+  s.el.addEventListener('pointerup', end);
+  s.el.addEventListener('pointercancel', end);
+  s.el.addEventListener('contextmenu', (e) => e.preventDefault());
 }
-
-/* ═══════════════════════════ клавиатура ═══════════════════════════ */
-
-const keys = new Set();
-addEventListener('keydown', (e) => {
-  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
-  keys.add(e.code);
-  if (e.code === 'KeyR') { feet.copy(mode === 'fly' ? flyStart : spawn); vy = 0; }
-  if (e.code === 'KeyC') cycleMode();
-  if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
-  if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
-  if (e.code === 'KeyT') {
-    applyXray(!wallsTransparent);
-    console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
-  }
-  if (e.code === 'KeyL') {
-    lamp.visible = !lamp.visible;
-    console.info('[walker] фонарик: ' + (lamp.visible ? 'вкл' : 'выкл'));
-  }
-});
+stickSetup(stickMove);
+stickSetup(stickLook);
 addEventListener('keyup',  (e) => keys.delete(e.code));
 addEventListener('blur',   () => keys.clear());
 
@@ -766,24 +759,22 @@ renderer.setAnimationLoop(() => {
 
   const locked = document.pointerLockElement === canvas;
 
-  const btnAny = btn.fwd || btn.back || btn.left || btn.right ||
-                 btn.turnL || btn.turnR || btn.lookUp || btn.lookDown;
+  const stickAny = stickMove.id !== null || stickLook.id !== null;
 
-  if (ready && (locked || isTouch || btnAny)) {
+  if (ready && (locked || isTouch || stickAny)) {
     let fwd = 0, str = 0;
     if (has('KeyW','ArrowUp'))    fwd += 1;
     if (has('KeyS','ArrowDown'))  fwd -= 1;
     if (has('KeyD','ArrowRight')) str += 1;
     if (has('KeyA','ArrowLeft'))  str -= 1;
 
-    fwd += btn.fwd - btn.back;
-    str += btn.right - btn.left;
+    /* левый круг — движение */
+    fwd += -stickMove.y;
+    str +=  stickMove.x;
 
-    /* поворот экранными кнопками */
-    if (btn.turnL) yaw += 1.8 * dt;
-    if (btn.turnR) yaw -= 1.8 * dt;
-    if (btn.lookUp)   pitch = Math.min(1.45, pitch + 1.2 * dt);
-    if (btn.lookDown) pitch = Math.max(-1.45, pitch - 1.2 * dt);
+    /* правый круг — поворот */
+    yaw  -= stickLook.x * 2.4 * dt;
+    pitch = Math.max(-1.45, Math.min(1.45, pitch - stickLook.y * 1.8 * dt));
 
     const mag = Math.hypot(fwd, str);
     if (mag > 1) { fwd /= mag; str /= mag; }
