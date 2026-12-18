@@ -1,0 +1,625 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b0b0d">
+<title>Проход по помещению</title>
+<style>
+  :root{ --fg:#e8e8ea; --dim:#8a8a92; --acc:#5b8cff; }
+  *{ box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html,body{ margin:0; height:100%; overflow:hidden; background:#0b0b0d;
+             font:16px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;
+             color:var(--fg); overscroll-behavior:none; touch-action:none; }
+  canvas{ display:block; }
+  #hint{ position:fixed; inset:0; display:grid; place-items:center; text-align:center;
+         background:rgba(8,8,11,.82); backdrop-filter:blur(6px); cursor:pointer;
+         padding:24px; z-index:20; transition:opacity .25s; }
+  #hint.hidden{ opacity:0; pointer-events:none; }
+  #hint .card{ max-width:420px; }
+  #hint h1{ margin:0 0 14px; font-size:19px; font-weight:600; letter-spacing:-.01em; }
+  #hint .keys{ display:grid; gap:6px; margin:18px 0 0; font-size:13.5px; color:var(--dim); }
+  #hint kbd{ display:inline-block; min-width:22px; padding:1px 6px; margin-right:6px;
+             border:1px solid #33333c; border-radius:5px; background:#17171d;
+             font:12px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; color:#c9c9d1; }
+  #hint .cta{ margin-top:20px; padding:11px 22px; border:0; border-radius:10px;
+              background:var(--acc); color:#fff; font-size:15px; font-weight:600;
+              cursor:pointer; width:100%; }
+  #load{ position:fixed; inset:0; display:grid; place-items:center; background:#0b0b0d;
+         z-index:30; transition:opacity .3s; }
+  #load.hidden{ opacity:0; pointer-events:none; }
+  #load .wrap{ width:min(320px,72vw); text-align:center; }
+  #load .label{ font-size:13px; color:var(--dim); margin-bottom:10px; }
+  #load .bar{ height:3px; border-radius:2px; background:#22222a; overflow:hidden; }
+  #load .fill{ height:100%; width:0%; background:var(--acc); transition:width .18s ease; }
+  #load .pct{ margin-top:8px; font:12px ui-monospace,Menlo,monospace; color:#5f5f68; }
+  #err{ position:fixed; inset:0; display:none; place-items:center; padding:28px;
+        background:#0b0b0d; z-index:40; text-align:center; }
+  #err.show{ display:grid; }
+  #err code{ font:13px ui-monospace,Menlo,monospace; color:#ff8f8f; }
+  #dot{ position:fixed; left:50%; top:50%; width:5px; height:5px; margin:-2.5px 0 0 -2.5px;
+        border-radius:50%; background:#fff; opacity:.55; pointer-events:none; z-index:5;
+        box-shadow:0 0 0 1px rgba(0,0,0,.45); display:none; }
+  #dot.on{ display:block; }
+  #hud{ position:fixed; left:12px; bottom:10px; z-index:6; pointer-events:none;
+        font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; color:#5a5a64; }
+  #hud b{ color:#8f8f9c; font-weight:500; }
+  #warn{ position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:15;
+         max-width:min(560px,92vw); padding:10px 16px; border-radius:10px;
+         background:rgba(120,50,20,.92); border:1px solid rgba(255,160,90,.4);
+         color:#ffe2cc; font-size:13px; line-height:1.45; display:none; }
+  #warn.show{ display:block; }
+  #stick{ position:fixed; left:24px; bottom:24px; width:118px; height:118px; z-index:10;
+          border-radius:50%; border:1.5px solid rgba(255,255,255,.16);
+          background:rgba(255,255,255,.045); display:none; }
+  #stick.on{ display:block; }
+  #knob{ position:absolute; left:50%; top:50%; width:52px; height:52px; margin:-26px 0 0 -26px;
+         border-radius:50%; background:rgba(255,255,255,.26);
+         border:1.5px solid rgba(255,255,255,.34); transition:transform .06s linear; }
+</style>
+</head>
+<body>
+<div id="dot"></div>
+<div id="hud"></div>
+<div id="warn"></div>
+<div id="stick"><div id="knob"></div></div>
+<div id="load">
+  <div class="wrap">
+    <div class="label">Загрузка помещения…</div>
+    <div class="bar"><div class="fill" id="fill"></div></div>
+    <div class="pct" id="pct">0%</div>
+  </div>
+</div>
+<div id="hint" class="hidden">
+  <div class="card">
+    <h1>Проход по помещению</h1>
+    <div class="keys" id="hintKeys"></div>
+    <button class="cta" id="start">Начать</button>
+  </div>
+</div>
+<div id="err">
+  <div>
+    <p style="font-size:17px;margin:0 0 10px">Не удалось загрузить модель</p>
+    <p style="color:#8a8a92;font-size:14px;margin:0">
+      Положите файл <code>room.glb</code> рядом с этим <code>index.html</code><br>
+      и откройте страницу с сервера.
+    </p>
+    <p style="color:#5f5f68;font-size:12px;margin:18px 0 0" id="errMsg"></p>
+  </div>
+</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.169.0/examples/jsm/"
+  }
+}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { DRACOLoader } from 'three/addons/loaders/DRACOLoader.js';
+
+/* ═══════════════════════════ настройки ═══════════════════════════ */
+
+const MODEL      = 'room.glb';
+const EYE        = 1.62;    // высота глаз, м
+const RADIUS     = 0.30;    // радиус игрока, м
+const WALK       = 2.2;     // м/с
+const RUN        = 4.5;
+const GRAVITY    = 9.8;
+const JUMP       = 3.4;
+const SENS_MOUSE = 0.0022;
+const SENS_TOUCH = 0.0040;
+
+/* если модель в мм и её не уменьшили — масштаб задаётся здесь вручную */
+const AUTO_FIX_SCALE = true;
+
+const isTouch = matchMedia('(pointer: coarse)').matches;
+
+/* ═══════════════════════════ рендерер ═══════════════════════════ */
+
+const renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.35;
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x0b0b0d);
+scene.fog = new THREE.Fog(0x0b0b0d, 40, 120);
+
+const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 400);
+camera.rotation.order = 'YXZ';
+
+/* Свет. Помещения из Компаса приходят без источников света, а glTF их
+   всё равно не переносит — поэтому светим из кода.
+   Яркость можно менять клавишами [ и ] — крутится общая экспозиция. */
+const hemi = new THREE.HemisphereLight(0xffffff, 0x9aa0ab, 2.6);
+scene.add(hemi);
+scene.add(new THREE.AmbientLight(0xffffff, 1.1));
+
+const key = new THREE.DirectionalLight(0xffffff, 2.2);
+key.position.set(6, 12, 8);
+scene.add(key);
+const key2 = new THREE.DirectionalLight(0xffffff, 1.4);
+key2.position.set(-7, 10, -6);
+scene.add(key2);
+const fill = new THREE.DirectionalLight(0xdfe6ff, 1.0);
+fill.position.set(0, 6, 0);
+fill.target.position.set(0, 0, 0);
+scene.add(fill);
+scene.add(fill.target);
+
+/* ═══════════════════════════ состояние игрока ═══════════════════════════ */
+
+const feet = new THREE.Vector3(0, 0.02, 1.2);
+const spawn = feet.clone();
+let yaw = 0, pitch = 0, vy = 0, onGround = false;
+let colliders = [];
+let floorMeshes = [];   // вся геометрия — по ней ищем пол
+let floorFound = false;
+
+const $load = document.getElementById('load');
+const $fill = document.getElementById('fill');
+const $pct  = document.getElementById('pct');
+const $hint = document.getElementById('hint');
+const $keys = document.getElementById('hintKeys');
+const $err  = document.getElementById('err');
+const $warn = document.getElementById('warn');
+
+$keys.innerHTML = isTouch
+  ? `<div>Левый стик — идти</div><div>Правая половина экрана — обзор</div>`
+  : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
+     <div><kbd>мышь</kbd> смотреть</div>
+     <div><kbd>Shift</kbd> бежать</div>
+     <div><kbd>Space</kbd> прыжок</div>
+     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>Esc</kbd> выйти</div>`;
+
+const draco = new DRACOLoader()
+  .setDecoderPath('https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/');
+
+const loader = new GLTFLoader().setDRACOLoader(draco);
+const clock  = new THREE.Clock();
+let ready = false;
+
+/* ═══════════════════════════ вспомогательные лучи ═══════════════════════════ */
+
+const rayDown = new THREE.Raycaster();
+const DOWN = new THREE.Vector3(0, -1, 0);
+const _v = new THREE.Vector3();
+
+/* высота пола под точкой (x, z), если смотреть вниз с высоты fromY */
+function floorUnder(x, z, fromY, far) {
+  rayDown.set(_v.set(x, fromY, z), DOWN);
+  rayDown.far = far;
+  const targets = floorMeshes.length ? floorMeshes : colliders;
+  const hit = rayDown.intersectObjects(targets, false)[0];
+  return hit ? hit.point.y : null;
+}
+
+/* есть ли вокруг точки свободное место: не стоим ли внутри стены или мебели */
+const _d2 = new THREE.Vector3();
+function hasClearance(x, y, z) {
+  for (const h of [0.5, 1.35]) {
+    for (const d of [[1,0],[-1,0],[0,1],[0,-1]]) {
+      rayDown.set(_v.set(x, y + h, z), _d2.set(d[0], 0, d[1]));
+      rayDown.far = RADIUS + 0.08;
+      if (rayDown.intersectObjects(colliders, false).length) return false;
+    }
+  }
+  return true;
+}
+
+/* ═══════════════════════════ поиск пола и старта ═══════════════════════════ */
+
+/*
+  Ищем пол автоматически:
+   - берём габаритный ящик модели
+   - бросаем лучи вниз из нескольких точек внутри
+   - выбираем самую нижнюю найденную поверхность — это и есть пол
+  Если ничего не нашли — создаём страховочную плоскость, чтобы игрок не падал.
+*/
+function findSpawn(root) {
+  const box = new THREE.Box3().setFromObject(root);
+  const size = box.getSize(new THREE.Vector3());
+  const center = box.getCenter(new THREE.Vector3());
+
+  const top = box.max.y - 0.05;
+  const far = size.y + 1.0;
+
+  const probes = [];
+  probes.push([center.x, center.z]);
+  for (const fx of [0.25, 0.5, 0.75]) {
+    for (const fz of [0.25, 0.5, 0.75]) {
+      probes.push([box.min.x + size.x * fx, box.min.z + size.z * fz]);
+    }
+  }
+
+  const cands = [];
+  for (const [x, z] of probes) {
+    const y = floorUnder(x, z, top, far);
+    if (y === null) continue;
+    cands.push({ x, y, z });
+  }
+  cands.sort((a, b) => a.y - b.y);
+
+  /* пол — это низ модели. Верхние поверхности (потолок, шкафы) отбрасываем:
+     пол не может быть выше нижней трети помещения. */
+  const floorCeil = box.min.y + size.y * 0.35;
+  const low = cands.filter(c => c.y <= floorCeil);
+  const pick = (arr) => arr.find(c => hasClearance(c.x, c.y, c.z)) || arr[0] || null;
+
+  let best = pick(low) || pick(cands) || null;
+
+  /* диагностика: по ней видно, что именно принято за пол */
+  console.info(`[walker] модель по Y: ${box.min.y.toFixed(2)} … ${box.max.y.toFixed(2)} ` +
+               `(высота ${size.y.toFixed(2)} м)`);
+  console.info('[walker] пробы пола: ' + (cands.length ? cands.map(c =>
+      `(${c.x.toFixed(1)},${c.z.toFixed(1)})→${c.y.toFixed(2)}` +
+      (hasClearance(c.x, c.y, c.z) ? '' : ' занято')
+    ).join(' | ') : 'ни одна не попала'));
+
+  if (best) {
+    floorFound = true;
+    feet.set(best.x, best.y + 0.02, best.z);
+    spawn.copy(feet);
+
+    /* пол не может быть в верхней половине модели — это скорее потолок или шкаф */
+    const mid = box.min.y + size.y * 0.5;
+    if (best.y > mid) {
+      console.warn(`[walker] ВНИМАНИЕ: найденная поверхность Y=${best.y.toFixed(2)} ` +
+                   `выше середины модели (${mid.toFixed(2)}) — похоже на потолок или мебель, ` +
+                   `а не на пол. В модели, скорее всего, нет коллайдера пола.`);
+      $warn.classList.add('show');
+      $warn.textContent =
+        'Пол найден слишком высоко — возможно, это потолок или шкаф. ' +
+        'Проверьте, нет ли в модели пола, и посмотрите консоль (F12).';
+    } else {
+      console.info(`[walker] пол найден на Y=${best.y.toFixed(2)}, старт ` +
+                   `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
+    }
+  } else {
+    floorFound = false;
+    /* страховка: невидимая плоскость по низу габарита */
+    const g = new THREE.Mesh(
+      new THREE.PlaneGeometry(Math.max(size.x, 1) * 2, Math.max(size.z, 1) * 2),
+      new THREE.MeshBasicMaterial({ visible: false, side: THREE.DoubleSide })
+    );
+    g.rotation.x = -Math.PI / 2;
+    g.position.set(center.x, box.min.y, center.z);
+    scene.add(g);
+    colliders.push(g);
+
+    feet.set(center.x, box.min.y + 0.02, center.z);
+    spawn.copy(feet);
+    console.warn('[walker] пол не найден — добавлена страховочная плоскость');
+    $warn.classList.add('show');
+    $warn.textContent =
+      'Пол в модели не найден. Поставил временную плоскость под ноги — ' +
+      'если помещение «висит в воздухе», значит в модели нет пола или он ' +
+      'развёрнут не той стороной.';
+  }
+}
+
+/* ═══════════════════════════ загрузка модели ═══════════════════════════ */
+
+loader.load(MODEL, (gltf) => {
+  const root = gltf.scene;
+
+  /* --- авто-масштаб: CAD часто приходит в миллиметрах --- */
+  if (AUTO_FIX_SCALE) {
+    const b0 = new THREE.Box3().setFromObject(root);
+    const s0 = b0.getSize(new THREE.Vector3());
+    const biggest = Math.max(s0.x, s0.y, s0.z);
+    if (biggest > 200) {
+      root.scale.multiplyScalar(0.001);
+      root.updateMatrixWorld(true);
+      console.info(`[walker] модель была ${biggest.toFixed(0)} ед. — уменьшил в 1000 раз`);
+    } else if (biggest < 0.2 && biggest > 0) {
+      root.scale.multiplyScalar(1000);
+      root.updateMatrixWorld(true);
+      console.info('[walker] модель была слишком мелкой — увеличил в 1000 раз');
+    }
+  }
+
+  const meshes = [];
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.castShadow = o.receiveShadow = true;
+    o.geometry.computeBoundingSphere();
+
+    /* DoubleSide: луч видит обе стороны грани, стены не пропадают изнутри.
+       Это лечит и «невидимые стены», и провал сквозь пол. */
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) if (m) m.side = THREE.DoubleSide;
+
+    meshes.push(o);
+  });
+
+  /* col_* прячем и НЕ используем: это грубые коробки по габариту объекта,
+     из-за них пола нет, а дверные проёмы зашиты наглухо. Считаем столкновения
+     по настоящей геометрии — точнее и пол никуда не денется. */
+  const colMeshes = meshes.filter(m => m.name.startsWith('col_'));
+  colMeshes.forEach(m => { m.visible = false; });
+
+  colliders = meshes.filter(m => !m.name.startsWith('col_'));
+  if (!colliders.length) colliders = meshes;
+  floorMeshes = colliders;
+
+  scene.add(root);
+  root.updateMatrixWorld(true);
+
+  /* --- точка старта --- */
+  const sp = root.getObjectByName('Spawn');
+  let usedSpawn = false;
+
+  if (sp) {
+    sp.getWorldPosition(_v);
+    const gy = floorUnder(_v.x, _v.z, _v.y + 0.6, 4.0);
+    if (gy !== null && hasClearance(_v.x, gy, _v.z)) {
+      feet.set(_v.x, gy + 0.02, _v.z);
+      spawn.copy(feet);
+      usedSpawn = true;
+      floorFound = true;
+
+      const dir = new THREE.Vector3(0, 0, 1)
+        .applyQuaternion(sp.getWorldQuaternion(new THREE.Quaternion()));
+      yaw = Math.atan2(-dir.x, -dir.z);
+      console.info(`[walker] старт по Spawn: (${feet.x.toFixed(2)}, ${feet.z.toFixed(2)}), Y=${gy.toFixed(2)}`);
+    } else if (gy !== null) {
+      console.warn('[walker] Spawn вплотную к стене — ищу свободное место сам');
+    } else {
+      console.warn('[walker] объект Spawn есть, но пола под ним нет — ищу сам');
+    }
+  }
+
+  if (!usedSpawn) findSpawn(root);
+
+  ready = true;
+  $load.classList.add('hidden');
+  $hint.classList.remove('hidden');
+
+  const b = new THREE.Box3().setFromObject(root);
+  const s = b.getSize(new THREE.Vector3());
+  console.info(
+    `[walker] мешей: ${meshes.length}, коллайдеров: ${colliders.length}` +
+    (colMeshes.length ? ' (по col_*)' : ' (вся геометрия)') +
+    `, габариты ${s.x.toFixed(1)}×${s.y.toFixed(1)}×${s.z.toFixed(1)} м`
+  );
+},
+(ev) => {
+  if (ev.lengthComputable) {
+    const p = Math.round(ev.loaded / ev.total * 100);
+    $fill.style.width = p + '%';
+    $pct.textContent  = p + '%';
+  } else {
+    $pct.textContent = (ev.loaded / 1048576).toFixed(1) + ' МБ';
+  }
+},
+(err) => {
+  $load.classList.add('hidden');
+  $err.classList.add('show');
+  document.getElementById('errMsg').textContent = String(err?.message || err);
+  console.error(err);
+});
+
+/* ═══════════════════════════ управление: обзор ═══════════════════════════ */
+
+const canvas = renderer.domElement;
+let dragging = false, lastX = 0, lastY = 0;
+
+function look(dx, dy, sens) {
+  yaw   -= dx * sens;
+  pitch -= dy * sens;
+  pitch  = Math.max(-1.45, Math.min(1.45, pitch));
+}
+
+document.getElementById('start').addEventListener('click', (e) => {
+  e.stopPropagation();
+  if (!isTouch) canvas.requestPointerLock?.();
+  else $hint.classList.add('hidden');
+});
+$hint.addEventListener('click', () => {
+  if (!isTouch) canvas.requestPointerLock?.();
+  else $hint.classList.add('hidden');
+});
+
+document.addEventListener('pointerlockchange', () => {
+  const locked = document.pointerLockElement === canvas;
+  $hint.classList.toggle('hidden', locked);
+  document.getElementById('dot').classList.toggle('on', locked);
+});
+
+document.addEventListener('mousemove', (e) => {
+  if (document.pointerLockElement === canvas) look(e.movementX, e.movementY, SENS_MOUSE);
+});
+
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'touch' || document.pointerLockElement === canvas) return;
+  dragging = true; lastX = e.clientX; lastY = e.clientY;
+});
+addEventListener('pointerup', () => dragging = false);
+addEventListener('pointermove', (e) => {
+  if (!dragging || e.pointerType === 'touch') return;
+  look(e.clientX - lastX, e.clientY - lastY, SENS_MOUSE);
+  lastX = e.clientX; lastY = e.clientY;
+});
+
+/* ═══════════════════════════ управление: касания ═══════════════════════════ */
+
+const $stick = document.getElementById('stick');
+const $knob  = document.getElementById('knob');
+const move   = { x:0, y:0, active:false, id:null };
+const lookT  = { id:null, x:0, y:0 };
+
+function stickCenter() {
+  const r = $stick.getBoundingClientRect();
+  return { x:r.left + r.width/2, y:r.top + r.height/2, r:r.width/2 };
+}
+
+canvas.addEventListener('touchstart', (e) => {
+  for (const t of e.changedTouches) {
+    if (t.clientX < innerWidth * 0.45 && move.id === null) {
+      move.id = t.identifier; move.active = true;
+      $stick.classList.add('on');
+    } else if (lookT.id === null) {
+      lookT.id = t.identifier; lookT.x = t.clientX; lookT.y = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive:false });
+
+canvas.addEventListener('touchmove', (e) => {
+  for (const t of e.changedTouches) {
+    if (t.identifier === move.id) {
+      const c = stickCenter();
+      let dx = t.clientX - c.x, dy = t.clientY - c.y;
+      const len = Math.hypot(dx, dy), max = c.r;
+      if (len > max) { dx = dx/len*max; dy = dy/len*max; }
+      move.x = dx / max; move.y = dy / max;
+      $knob.style.transform = `translate(${dx}px,${dy}px)`;
+    } else if (t.identifier === lookT.id) {
+      look(t.clientX - lookT.x, t.clientY - lookT.y, SENS_TOUCH);
+      lookT.x = t.clientX; lookT.y = t.clientY;
+    }
+  }
+  e.preventDefault();
+}, { passive:false });
+
+function endTouch(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier === move.id) {
+      move.id = null; move.active = false; move.x = 0; move.y = 0;
+      $knob.style.transform = 'translate(0,0)';
+      $stick.classList.remove('on');
+    }
+    if (t.identifier === lookT.id) lookT.id = null;
+  }
+}
+canvas.addEventListener('touchend', endTouch);
+canvas.addEventListener('touchcancel', endTouch);
+
+/* ═══════════════════════════ клавиатура ═══════════════════════════ */
+
+const keys = new Set();
+addEventListener('keydown', (e) => {
+  if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
+  keys.add(e.code);
+  if (e.code === 'KeyR') { feet.copy(spawn); vy = 0; }
+  if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.3, renderer.toneMappingExposure - 0.1);
+  if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(4.5, renderer.toneMappingExposure + 0.1);
+});
+addEventListener('keyup',  (e) => keys.delete(e.code));
+addEventListener('blur',   () => keys.clear());
+
+const has = (...codes) => codes.some(c => keys.has(c));
+
+/* ═══════════════════════════ физика ═══════════════════════════ */
+
+const ray = new THREE.Raycaster();
+ray.near = 0;
+const _o = new THREE.Vector3(), _d = new THREE.Vector3();
+const RAY_HEIGHTS = [0.5, 1.35];
+
+function obstacleDist(axis, sign, len) {
+  let best = Infinity;
+  for (const h of RAY_HEIGHTS) {
+    _o.set(feet.x, feet.y + h, feet.z);
+    _d.set(0, 0, 0); _d[axis] = sign;
+    ray.set(_o, _d);
+    ray.far = len + RADIUS;
+    const hit = ray.intersectObjects(colliders, false)[0];
+    if (hit && hit.distance < best) best = hit.distance;
+  }
+  return best;
+}
+
+function moveAxis(axis, dist) {
+  if (Math.abs(dist) < 1e-7) return;
+  const sign = Math.sign(dist);
+  const d = obstacleDist(axis, sign, Math.abs(dist));
+  const allowed = d === Infinity ? Math.abs(dist) : Math.max(0, d - RADIUS);
+  feet[axis] += sign * Math.min(Math.abs(dist), allowed);
+}
+
+function floorY() {
+  return floorUnder(feet.x, feet.z, feet.y + 0.6, 3.0);
+}
+
+/* ═══════════════════════════ цикл ═══════════════════════════ */
+
+let fpsAcc = 0, fpsN = 0, fps = 0;
+const $hud = document.getElementById('hud');
+
+renderer.setAnimationLoop(() => {
+  const dt = Math.min(clock.getDelta(), 0.05);
+
+  fpsAcc += dt; fpsN++;
+  if (fpsAcc >= 0.5) { fps = Math.round(fpsN / fpsAcc); fpsAcc = 0; fpsN = 0; }
+
+  const locked = document.pointerLockElement === canvas;
+
+  if (ready && (locked || isTouch)) {
+    let fwd = 0, str = 0;
+    if (has('KeyW','ArrowUp'))    fwd += 1;
+    if (has('KeyS','ArrowDown'))  fwd -= 1;
+    if (has('KeyD','ArrowRight')) str += 1;
+    if (has('KeyA','ArrowLeft'))  str -= 1;
+
+    if (move.active) { fwd = -move.y; str = move.x; }
+
+    const mag = Math.hypot(fwd, str);
+    if (mag > 1) { fwd /= mag; str /= mag; }
+
+    if (mag > 0.08) {
+      const spd = (has('ShiftLeft','ShiftRight') ? RUN : WALK) * dt;
+      const s = Math.sin(yaw), c = Math.cos(yaw);
+      const dx = (-s * fwd + c * str) * spd;
+      const dz = (-c * fwd - s * str) * spd;
+      moveAxis('x', dx);
+      moveAxis('z', dz);
+    }
+
+    const fl = floorY();
+    onGround = fl !== null && feet.y - fl < 0.06;
+
+    if (onGround && has('Space')) { vy = JUMP; onGround = false; }
+
+    vy -= GRAVITY * dt;
+    feet.y += vy * dt;
+
+    if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
+
+    /* выпал из мира — вернуть на старт */
+    if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
+
+    camera.position.set(feet.x, feet.y + EYE, feet.z);
+    camera.rotation.set(pitch, yaw, 0);
+  }
+
+  renderer.render(scene, camera);
+
+  if (ready) {
+    $hud.innerHTML =
+      `<b>FPS</b> ${fps} &nbsp; <b>X</b> ${feet.x.toFixed(1)} ` +
+      `<b>Y</b> ${feet.y.toFixed(1)} <b>Z</b> ${feet.z.toFixed(1)}` +
+      (floorFound ? '' : ' &nbsp; <b>пол:</b> нет');
+  }
+});
+
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+addEventListener('orientationchange', () => setTimeout(() => dispatchEvent(new Event('resize')), 200));
+</script>
+</body>
+</html>
