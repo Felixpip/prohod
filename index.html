@@ -177,6 +177,7 @@ let floorBase = null;   // уровень пола — ниже падать н�
 let floorLevel = 0;     // ровный пол: одна высота на всё помещение
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
+let doorMeshesRef = [];   // дверные полотна — сквозь них можно пройти
 
 const $load = document.getElementById('load');
 const $fill = document.getElementById('fill');
@@ -338,6 +339,22 @@ function findSpawn(root) {
                `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
 }
 
+/* Стеклянные стены: включаем прозрачность всей модели.
+   Клавиша T переключает. */
+function applyXray(on) {
+  wallsTransparent = on;
+  for (const o of wallMeshes) {
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const mat of mats) {
+      if (!mat) continue;
+      mat.transparent = on;
+      mat.opacity     = on ? 0.22 : 1;
+      mat.depthWrite  = !on;
+      mat.needsUpdate = true;
+    }
+  }
+}
+
 /* ═══════════════════════════ загрузка модели ═══════════════════════════ */
 
 loader.load(MODEL, (gltf) => {
@@ -384,31 +401,31 @@ loader.load(MODEL, (gltf) => {
       }
     }
 
-    /* Стена = высокая и тонкая. Таким мешам включаем полупрозрачность.
-       Материал клонируем, чтобы не задеть другие объекты. */
-    const mb = new THREE.Box3().setFromObject(o);
-    const ms = mb.getSize(new THREE.Vector3());
-    if (ms.y > 1.6 && Math.min(ms.x, ms.z) < 0.7) {
-      o.material = Array.isArray(o.material)
-        ? o.material.map(m => (m ? m.clone() : m))
-        : (o.material ? o.material.clone() : o.material);
-      wallMeshes.push(o);
-    }
-
     meshes.push(o);
   });
 
-  for (const m of wallMeshes) {
-    const mats = Array.isArray(m.material) ? m.material : [m.material];
-    for (const mat of mats) {
-      if (!mat) continue;
-      mat.transparent = true;
-      mat.opacity = 0.25;
-      mat.depthWrite = false;
-      mat.needsUpdate = true;
-    }
+  /* ── двери: тонкая высокая панель (толщина < 0.7 м, ширина < 1.6 м) ──
+     Стены в модели крупные и толстые, поэтому сюда не попадают. */
+  const doorMeshes = [];
+  for (const o of meshes) {
+    const mb = new THREE.Box3().setFromObject(o);
+    const ms = mb.getSize(new THREE.Vector3());
+    const thin   = Math.min(ms.x, ms.z) < 0.7;
+    const narrow = Math.max(ms.x, ms.z) < 1.6;
+    if (ms.y > 1.6 && thin && narrow) doorMeshes.push(o);
   }
-  console.info(`[walker] стен (полупрозрачных): ${wallMeshes.length}`);
+
+  /* материалы клонируем — они могут быть общими у нескольких мешей */
+  for (const o of meshes) {
+    o.material = Array.isArray(o.material)
+      ? o.material.map(m => (m ? m.clone() : m))
+      : (o.material ? o.material.clone() : o.material);
+  }
+
+  wallMeshes   = meshes;        // «стеклянными» делаем всю модель — стены точно попадут
+  doorMeshesRef = doorMeshes;   // эти меши ещё и не мешают ходить
+  applyXray(true);
+  console.info(`[walker] мешей модели: ${meshes.length}, дверей (проходимых): ${doorMeshes.length}`);
 
   /* col_* прячем и НЕ используем: это грубые коробки по габариту объекта,
      из-за них пола нет, а дверные проёмы зашиты наглухо. Считаем столкновения
@@ -416,7 +433,7 @@ loader.load(MODEL, (gltf) => {
   const colMeshes = meshes.filter(m => m.name.startsWith('col_'));
   colMeshes.forEach(m => { m.visible = false; });
 
-  colliders = meshes.filter(m => !m.name.startsWith('col_'));
+  colliders = meshes.filter(m => !m.name.startsWith('col_') && !doorMeshesRef.includes(m));
   if (!colliders.length) colliders = meshes;
   floorMeshes = colliders;
 
@@ -494,8 +511,8 @@ let dragging = false, lastX = 0, lastY = 0;
 
 function look(dx, dy, sens) {
   /* крупные скачки мыши (pointer lock иногда даёт их) режем, чтобы не дёргалось */
-  dx = Math.max(-90, Math.min(90, dx));
-  dy = Math.max(-90, Math.min(90, dy));
+  dx = Math.max(-400, Math.min(400, dx));
+  dy = Math.max(-400, Math.min(400, dy));
   yaw   -= dx * sens;
   pitch -= dy * sens;
   pitch  = Math.max(-1.45, Math.min(1.45, pitch));
@@ -610,17 +627,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
   if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
   if (e.code === 'KeyT') {
-    wallsTransparent = !wallsTransparent;
-    for (const m of wallMeshes) {
-      const mats = Array.isArray(m.material) ? m.material : [m.material];
-      for (const mat of mats) {
-        if (!mat) continue;
-        mat.transparent = wallsTransparent;
-        mat.opacity = wallsTransparent ? 0.25 : 1;
-        mat.depthWrite = !wallsTransparent;
-        mat.needsUpdate = true;
-      }
-    }
+    applyXray(!wallsTransparent);
     console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
   }
   if (e.code === 'KeyL') {
@@ -679,7 +686,7 @@ renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
 
   /* плавное доворачивание: камера догоняет цель, а не прыгает */
-  const k = 1 - Math.exp(-dt * 45);
+  const k = 1 - Math.exp(-dt * 60);
   yawS   += (yaw   - yawS)   * k;
   pitchS += (pitch - pitchS) * k;
 
