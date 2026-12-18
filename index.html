@@ -274,12 +274,13 @@ const $vrMsg  = document.getElementById('vrMsg');
 const $callouts = document.getElementById('callouts');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка «Стены» — прозрачные стены</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска (тап по сноске — убрать)</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка «Стены» — прозрачные стены</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска; тап по номеру — убрать, по тексту — изменить подпись</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
      <div><kbd>Space</kbd> прыжок &nbsp; <kbd>Q</kbd> вниз (в полёте)</div>
-     <div><kbd>клик</kbd> сноска на объекте &nbsp; <kbd>Z</kbd> убрать последнюю &nbsp; <kbd>X</kbd> убрать все &nbsp; <kbd>ПКМ</kbd> по сноске — убрать</div>
+     <div><kbd>клик</kbd> сноска на объекте &nbsp; <kbd>клик по номеру</kbd> убрать &nbsp; <kbd>клик по тексту</kbd> изменить подпись</div>
+     <div><kbd>Z</kbd> убрать последнюю &nbsp; <kbd>X</kbd> убрать все &nbsp; <kbd>ПКМ</kbd> по сноске — убрать</div>
      <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> режим камеры &nbsp; <kbd>Esc</kbd> выйти</div>`;
 
 const draco = new DRACOLoader()
@@ -745,12 +746,49 @@ function addCallout(pos, text) {
   el.append(num, sp);
   el.style.display = 'none';
   $callouts.appendChild(el);
-  const c = { pos: pos.clone(), el, num };
-  el.addEventListener('click', (e) => { e.stopPropagation(); removeCallout(c); });
+  const c = { pos: pos.clone(), el, num, sp, text };
+  /* клик по номеру — убрать сноску; клик по подписи — ввести свой текст */
+  num.addEventListener('click', (e) => { e.stopPropagation(); removeCallout(c); });
+  sp.addEventListener('click', (e) => { e.stopPropagation(); editCalloutText(c); });
   calloutList.push(c);
   renumberCallouts();
+  saveCallouts();
   console.info(`[walker] сноска ${calloutList.length}: «${text}» в (${pos.x.toFixed(2)}, ${pos.y.toFixed(2)}, ${pos.z.toFixed(2)})`);
   return c;
+}
+
+/* своя подпись для сноски: окно ввода, Enter — применить, пусто — оставить как было */
+function editCalloutText(c) {
+  const v = window.prompt('Подпись сноски:', c.text || '');
+  if (v === null) return;                    // отмена
+  const t = v.trim();
+  if (!t) return;
+  c.text = t;
+  c.sp.textContent = t;
+  saveCallouts();
+  console.info('[walker] подпись сноски изменена: «' + t + '»');
+}
+
+/* сноски сохраняются в браузере (localStorage) и восстанавливаются при следующем открытии */
+const CALLOUT_KEY = 'walker_callouts_v1';
+
+function saveCallouts() {
+  try {
+    localStorage.setItem(CALLOUT_KEY, JSON.stringify(
+      calloutList.map(c => ({ x: +c.pos.x.toFixed(3), y: +c.pos.y.toFixed(3), z: +c.pos.z.toFixed(3), t: c.text || '' }))
+    ));
+  } catch (e) { /* приватный режим — просто не сохраняем */ }
+}
+
+function loadSavedCallouts() {
+  let arr = [];
+  try { arr = JSON.parse(localStorage.getItem(CALLOUT_KEY) || '[]'); } catch (e) { arr = []; }
+  if (!Array.isArray(arr)) return;
+  for (const it of arr) {
+    if (!it || typeof it.t !== 'string') continue;
+    addCallout(new THREE.Vector3(+it.x || 0, +it.y || 0, +it.z || 0), it.t);
+  }
+  if (arr.length) console.info('[walker] восстановлены сохранённые сноски: ' + calloutList.length);
 }
 
 function removeCallout(c) {
@@ -759,6 +797,7 @@ function removeCallout(c) {
   calloutList.splice(i, 1);
   c.el.remove();
   renumberCallouts();
+  saveCallouts();
   console.info('[walker] сноска убрана, осталось: ' + calloutList.length);
 }
 
@@ -770,12 +809,13 @@ function removeLastCallout() {
 function clearCallouts() {
   for (const c of calloutList) c.el.remove();
   calloutList.length = 0;
+  saveCallouts();
   console.info('[walker] сноски убраны все');
 }
 
 /* ── авто-сноски: при загрузке сами ставим сноски на воздуховоды ── */
 
-const AUTO_CALLOUTS = true;   // ставить сноски на воздуховоды сразу при загрузке модели
+const AUTO_CALLOUTS = false;  // false — сноски ставит сам пользователь (кликом); true — авто-расстановка на воздуховоды/решётки
 const AUTO_MAX = 80;          // больше сносок не ставить
 const AUTO_MIN_Y = 0.5;       // доля высоты модели: воздуховоды — в верхней половине
 
@@ -1057,8 +1097,8 @@ loader.load(MODEL, (gltf) => {
   /* старт — сразу в режиме полёта, камера над объектом */
   setMode('fly');
 
-  /* сноски на воздуховоды — сами, по форме мешей */
-  buildDuctCallouts(root);
+  /* сноски — только свои: восстанавливаем те, что пользователь поставил в прошлый раз */
+  loadSavedCallouts();
 
   ready = true;
   $load.classList.add('hidden');
