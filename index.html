@@ -190,12 +190,14 @@ const SENS_TOUCH = 0.0040;
    координаты x/y/z в метрах (их видно в HUD внизу слева). */
 const CALLOUT_RULES = [
   { key:'duct',   label:'Воздуховод',
-    words:['воздуховод','воздухов','duct','вентканал','вентиляц'] },
+    words:['воздуховод','воздухов','duct','вентканал','вентиляц',
+           '250х150','d100','d 100','ø100'] },
   { key:'grille', label:'Решётка',
-    words:['решетк','решётк','grille','анемостат','диффузор','louver','жалюзи','grate'] },
+    words:['решетк','решётк','grille','анемостат','диффузор','louver','жалюзи','grate',
+           'g line','gline','600х80','800х80'] },
   { key:'equip',  label:'Оборудование',
     words:['оборудован','equipment','агрегат','вентустанов','установк','кондиционер',
-           'сплит','приточн','вытяжн','вентилятор'] },
+           'сплит','приточн','вытяжн','вентилятор','haier','ad35','канальн'] },
 ];
 const CALLOUTS_MANUAL = [
   /* пример: { x:-2.0, y:2.35, z:-1.4, text:'Воздуховод' }, */
@@ -204,6 +206,10 @@ const CALLOUT_MAX = 24;   // больше сносок одновременно 
 
 /* если модель в мм и её не уменьшили — масштаб задаётся здесь вручную */
 const AUTO_FIX_SCALE = true;
+
+/* Если старт всё равно не там, где надо — впишите точку вручную.
+   X, Y, Z — как в HUD внизу слева (Y — уровень пола под ногами). */
+const SPAWN_MANUAL = null;   // например: { x: 1.0, y: 0.0, z: -2.0 }
 
 const isTouch = matchMedia('(pointer: coarse)').matches;
 
@@ -356,6 +362,82 @@ function hasClearance(x, y, z) {
   return true;
 }
 
+/* ═══════════════════════════ пол и старт по сетке лучей ═══════════════════════════ */
+
+/* расстояние до ближайшей стены/предмета по горизонтали в 8 сторон, м */
+const _fd = new THREE.Vector3();
+function freeDistAt(x, y, z, maxDist) {
+  let best = maxDist;
+  for (const h of [0.5, 1.1]) {
+    for (let a = 0; a < 8; a++) {
+      const ang = a * Math.PI / 4;
+      rayDown.set(_v.set(x, y + h, z), _fd.set(Math.cos(ang), 0, Math.sin(ang)));
+      rayDown.far = maxDist;
+      const hit = rayDown.intersectObjects(colliders, false)[0];
+      if (hit && hit.distance < best) best = hit.distance;
+    }
+  }
+  return best;
+}
+
+/* Пол = самый частый уровень по сетке лучей вниз (а не самый низ габарита:
+   ниже пола бывают фундамент, подземные части и «мусор» из CAD).
+   Старт = самая просторная точка на этом полу (максимум до ближайшей стены). */
+function findFloorAndSpawn(wb) {
+  const ws = wb.getSize(new THREE.Vector3());
+  const top = wb.max.y + 0.5;
+  const far = ws.y + 2;
+
+  const nx = Math.max(6, Math.min(40, Math.ceil(ws.x / 0.35)));
+  const nz = Math.max(6, Math.min(40, Math.ceil(ws.z / 0.35)));
+  const dx = ws.x / nx, dz = ws.z / nz;
+
+  const samples = [];
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      const x = wb.min.x + (i + 0.5) * dx;
+      const z = wb.min.z + (j + 0.5) * dz;
+      const y = floorBottom(x, z, top, far);
+      if (y !== null) samples.push({ x, z, y });
+    }
+  }
+  if (!samples.length) return null;
+
+  /* уровень пола — самый частый по сетке */
+  const buckets = new Map();
+  for (const s of samples) {
+    const k = Math.round(s.y / 0.1);
+    let b = buckets.get(k);
+    if (!b) { b = { n: 0, sum: 0 }; buckets.set(k, b); }
+    b.n++; b.sum += s.y;
+  }
+  let bestK = null, bestN = -1;
+  for (const [k, b] of buckets) {
+    if (b.n > bestN) { bestN = b.n; bestK = k; }
+  }
+  const level = buckets.get(bestK).sum / bestN;
+
+  /* точки на этом полу */
+  const cands = samples.filter(s => Math.abs(s.y - level) < 0.15);
+  if (!cands.length) return null;
+
+  let cx = 0, cz = 0;
+  for (const c of cands) { cx += c.x; cz += c.z; }
+  cx /= cands.length; cz /= cands.length;
+
+  /* самая просторная точка; при равенстве — ближе к центру пола */
+  const maxDist = Math.max(ws.x, ws.z, 10);
+  let best = null, bestScore = -Infinity;
+  for (const c of cands) {
+    if (!hasClearance(c.x, level, c.z)) continue;
+    const free = freeDistAt(c.x, level, c.z, maxDist);
+    const dCen = Math.hypot(c.x - cx, c.z - cz);
+    const score = free * 4 - dCen;
+    if (score > bestScore) { bestScore = score; best = { x: c.x, y: level, z: c.z, free }; }
+  }
+  return best;
+}
+
 /* ═══════════════════════════ поиск пола и старта ═══════════════════════════ */
 
 /*
@@ -502,7 +584,12 @@ let calloutsOn = true;
 const calloutList = [];      // { pos: THREE.Vector3, el: HTMLElement }
 
 function normName(v) {
-  return String(v || '').toLowerCase().replace(/ё/g, 'е').replace(/[\s_\-]+/g, ' ').trim();
+  return String(v || '').toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/(\d)\s*[xх×]\s*(\d)/g, '$1х$2')    // 600x80 / 600 x 80 / 600×80 -> 600х80
+    .replace(/\bd\s*[- ]?\s*(\d+)/g, 'd$1')          // d 100 / d-100 -> d100
+    .replace(/[\s_\-]+/g, ' ')
+    .trim();
 }
 
 function matchRule(name) {
@@ -563,6 +650,7 @@ function buildCallouts(root) {
   const hits = [];
   root.traverse((o) => {
     if (o === root) return;
+    if (/^col_/i.test(o.name || '')) return;   // коллайдеры — не подписи
     const rule = objRule(o);
     if (!rule) return;
     /* если предок тоже подходит — не дублируем (группа + её меши) */
@@ -589,16 +677,30 @@ function buildCallouts(root) {
     ' (воздуховодов ' + (count.duct || 0) +
     ', решёток ' + (count.grille || 0) +
     ', оборудования ' + (count.equip || 0) + ')');
+
+  if (!hits.length) {
+    const names = [];
+    root.traverse((o) => { if (o !== root && o.name) names.push(o.name); });
+    console.warn('[walker] сносок нет: ни одно имя не подошло под правила. Имена в модели: ' +
+      (names.length ? names.slice(0, 120).join(' | ') : '(у объектов нет имён)'));
+  }
 }
 
 const _co = new THREE.Vector3();
+const _cp = new THREE.Vector3();
+const _cf = new THREE.Vector3();
 
 function updateCallouts() {
   if (!calloutsOn || vrMode || !calloutList.length) return;
   const w = innerWidth, h = innerHeight;
+  camera.getWorldPosition(_cp);
+  camera.getWorldDirection(_cf);
   for (const c of calloutList) {
-    _co.copy(c.pos).project(camera);
     const el = c.el;
+    _co.copy(c.pos).sub(_cp);
+    const dist = _co.length();
+    if (dist < 0.05 || _co.dot(_cf) <= 0) { el.style.display = 'none'; continue; }  // за спиной
+    _co.copy(c.pos).project(camera);
     if (_co.z < -1 || _co.z > 1) { el.style.display = 'none'; continue; }
     const x = (_co.x * 0.5 + 0.5) * w;
     const y = (-_co.y * 0.5 + 0.5) * h;
@@ -606,8 +708,7 @@ function updateCallouts() {
     el.style.display = '';
     el.style.left = x.toFixed(1) + 'px';
     el.style.top  = y.toFixed(1) + 'px';
-    const d = camera.position.distanceTo(c.pos);
-    el.style.opacity = d > 30 ? '0.55' : (d < 1.2 ? '0.4' : '1');
+    el.style.opacity = dist > 30 ? '0.55' : (dist < 1.2 ? '0.4' : '1');
   }
 }
 
@@ -708,12 +809,7 @@ loader.load(MODEL, (gltf) => {
   /* --- пол и точка старта --- */
   {
     const wb = new THREE.Box3().setFromObject(root);
-    const ws = wb.getSize(new THREE.Vector3());
     const wc = wb.getCenter(new THREE.Vector3());
-
-    /* Пол — это низ модели. Никаких лучей: так ошибиться нельзя. */
-    floorLevel = wb.min.y;
-    floorBase  = wb.min.y;
 
     /* верх модели — «потолок», по нему можно ходить */
     ceilingY = wb.max.y;
@@ -726,29 +822,31 @@ loader.load(MODEL, (gltf) => {
              minY: wb.min.y + 0.2, maxY: wb.max.y + 15 };
     flyStart = new THREE.Vector3(wc.x, wb.max.y + 1.2, wc.z);
 
-    /* Есть ли в модели настоящая поверхность пола у самого низа? */
-    let hasFloor = false;
-    for (const [fx, fz] of [[0.5,0.5],[0.25,0.25],[0.75,0.75],[0.25,0.75],[0.75,0.25],[0.5,0.2],[0.5,0.8]]) {
-      const y = floorBottom(wb.min.x + ws.x * fx, wb.min.z + ws.z * fz, wb.max.y - 0.05, ws.y + 1.0);
-      if (y !== null && Math.abs(y - wb.min.y) < 0.15) { hasFloor = true; break; }
-    }
-    if (!hasFloor) makeFloorPlane(wb);
-    floorFound = true;
+    /* пол и старт — лучами вниз по сетке, а не по низу/центру габарита */
+    const spot = SPAWN_MANUAL
+      ? { x: SPAWN_MANUAL.x, y: SPAWN_MANUAL.y, z: SPAWN_MANUAL.z, free: 0 }
+      : findFloorAndSpawn(wb);
 
-    /* Старт — ближе к центру, но там, где есть свободное место. */
-    let sx = wc.x, sz = wc.z, bestD = Infinity;
-    for (let i = 0; i <= 8; i++) {
-      for (let j = 0; j <= 8; j++) {
-        const x = wb.min.x + ws.x * (0.12 + 0.76 * i / 8);
-        const z = wb.min.z + ws.z * (0.12 + 0.76 * j / 8);
-        if (!hasClearance(x, floorLevel, z)) continue;
-        const d = (x - wc.x) * (x - wc.x) + (z - wc.z) * (z - wc.z);
-        if (d < bestD) { bestD = d; sx = x; sz = z; }
-      }
+    if (spot) {
+      floorLevel = spot.y;
+      floorBase  = spot.y;
+      floorFound = true;
+      feet.set(spot.x, spot.y + 0.02, spot.z);
+      spawn.copy(feet);
+      console.info(`[walker] пол на Y=${spot.y.toFixed(2)}, старт (${spot.x.toFixed(2)}, ${spot.z.toFixed(2)}),`
+                 + ` до стены ${spot.free.toFixed(1)} м`);
+    } else {
+      /* пола в модели нет — строим свой на низу габарита */
+      makeFloorPlane(wb);
+      floorLevel = wb.min.y;
+      floorBase  = wb.min.y;
+      feet.set(wc.x, floorLevel + 0.02, wc.z);
+      spawn.copy(feet);
+      console.warn('[walker] пол не найден — построен автоматический, старт из центра габарита');
+      $warn.classList.add('show');
+      $warn.textContent = 'В модели не было пола — построен автоматический пол. Если он виден неправильно, сообщите.';
+      setTimeout(() => $warn.classList.remove('show'), 6000);
     }
-    feet.set(sx, floorLevel + 0.02, sz);
-    spawn.copy(feet);
-    console.info(`[walker] пол на Y=${floorLevel.toFixed(2)}, старт (${sx.toFixed(2)}, ${sz.toFixed(2)})`);
   }
 
   buildCallouts(root);
