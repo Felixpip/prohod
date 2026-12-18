@@ -41,6 +41,13 @@
         border-radius:50%; background:#fff; opacity:.55; pointer-events:none; z-index:5;
         box-shadow:0 0 0 1px rgba(0,0,0,.45); display:none; }
   #dot.on{ display:block; }
+  #modeBtn{ position:fixed; right:14px; top:14px; z-index:12; display:none;
+            padding:11px 16px; border-radius:10px; cursor:pointer;
+            border:1px solid rgba(255,255,255,.2);
+            background:rgba(20,20,26,.78); color:var(--fg);
+            font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+  #modeBtn.on{ display:block; }
+  #modeBtn b{ color:var(--acc); }
   #hud{ position:fixed; left:12px; bottom:10px; z-index:6; pointer-events:none;
         font:11px/1.6 ui-monospace,SFMono-Regular,Menlo,monospace; color:#5a5a64; }
   #hud b{ color:#8f8f9c; font-weight:500; }
@@ -62,6 +69,7 @@
 <div id="dot"></div>
 <div id="hud"></div>
 <div id="warn"></div>
+<button id="modeBtn">Камера: <b>пол</b></button>
 <div id="stick"><div id="knob"></div></div>
 <div id="load">
   <div class="wrap">
@@ -175,6 +183,9 @@ let darkened = 0;       // сколько материалов пришлось 
 let floorFound = false;
 let floorBase = null;   // уровень пола — ниже падать нельзя
 let floorLevel = 0;     // ровный пол: одна высота на всё помещение
+let ceilingY = null;    // верх модели — уровень «потолка»
+let ceilB = null;       // границы крыши {minX,maxX,minZ,maxZ}
+let ceilingMode = false; // true — камера на потолке
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
 let doorMeshesRef = [];   // дверные полотна — сквозь них можно пройти
@@ -186,6 +197,7 @@ const $hint = document.getElementById('hint');
 const $keys = document.getElementById('hintKeys');
 const $err  = document.getElementById('err');
 const $warn = document.getElementById('warn');
+const $modeBtn = document.getElementById('modeBtn');
 
 $keys.innerHTML = isTouch
   ? `<div>Левый стик — идти</div><div>Правая половина экрана — обзор</div>`
@@ -193,7 +205,7 @@ $keys.innerHTML = isTouch
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
      <div><kbd>Space</kbd> прыжок</div>
-     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>Esc</kbd> выйти</div>`;
+     <div><kbd>R</kbd> на старт &nbsp; <kbd>[</kbd> <kbd>]</kbd> яркость &nbsp; <kbd>L</kbd> фонарик &nbsp; <kbd>T</kbd> стены &nbsp; <kbd>C</kbd> пол/потолок &nbsp; <kbd>Esc</kbd> выйти</div>`;
 
 const draco = new DRACOLoader()
   .setDecoderPath('https://unpkg.com/three@0.169.0/examples/jsm/libs/draco/');
@@ -355,6 +367,23 @@ function applyXray(on) {
   }
 }
 
+/* Переключение «камера на полу / камера на потолке». */
+function setCeilingMode(on) {
+  if (on && ceilingY === null) return;
+  ceilingMode = !!on;
+  vy = 0;
+  if (ceilingMode) {
+    /* ставим на крышу, не выходя за её границы */
+    feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x));
+    feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z));
+    feet.y = ceilingY;
+  } else {
+    feet.copy(spawn);
+  }
+  $modeBtn.innerHTML = 'Камера: <b>' + (ceilingMode ? 'потолок' : 'пол') + '</b>';
+  console.info('[walker] камера: ' + (ceilingMode ? 'потолок' : 'пол'));
+}
+
 /* ═══════════════════════════ загрузка модели ═══════════════════════════ */
 
 loader.load(MODEL, (gltf) => {
@@ -450,6 +479,11 @@ loader.load(MODEL, (gltf) => {
     floorLevel = wb.min.y;
     floorBase  = wb.min.y;
 
+    /* верх модели — «потолок», по нему можно ходить */
+    ceilingY = wb.max.y;
+    ceilB = { minX: wb.min.x + 0.08, maxX: wb.max.x - 0.08,
+              minZ: wb.min.z + 0.08, maxZ: wb.max.z - 0.08 };
+
     /* Есть ли в модели настоящая поверхность пола у самого низа? */
     let hasFloor = false;
     for (const [fx, fz] of [[0.5,0.5],[0.25,0.25],[0.75,0.75],[0.25,0.75],[0.75,0.25],[0.5,0.2],[0.5,0.8]]) {
@@ -478,6 +512,7 @@ loader.load(MODEL, (gltf) => {
   ready = true;
   $load.classList.add('hidden');
   $hint.classList.remove('hidden');
+  $modeBtn.classList.add('on');
 
   const b = new THREE.Box3().setFromObject(root);
   const s = b.getSize(new THREE.Vector3());
@@ -537,6 +572,10 @@ document.getElementById('start').addEventListener('click', (e) => {
 $hint.addEventListener('click', () => {
   if (!isTouch) lockMouse();
   else $hint.classList.add('hidden');
+});
+$modeBtn.addEventListener('click', (e) => {
+  e.stopPropagation();
+  setCeilingMode(!ceilingMode);
 });
 
 document.addEventListener('pointerlockchange', () => {
@@ -624,6 +663,7 @@ addEventListener('keydown', (e) => {
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.code === 'KeyR') { feet.copy(spawn); vy = 0; }
+  if (e.code === 'KeyC') setCeilingMode(!ceilingMode);
   if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
   if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
   if (e.code === 'KeyT') {
@@ -715,25 +755,38 @@ renderer.setAnimationLoop(() => {
       const s = Math.sin(yawS), c = Math.cos(yawS);
       const dx = (-s * fwd + c * str) * spd;
       const dz = (-c * fwd - s * str) * spd;
-      moveAxis('x', dx);
-      moveAxis('z', dz);
+      if (ceilingMode) {
+        /* на потолке: ходим по крыше, за её край не пускаем */
+        feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x + dx));
+        feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z + dz));
+      } else {
+        moveAxis('x', dx);
+        moveAxis('z', dz);
+      }
     }
 
-    const fl = floorY();
-    onGround = fl !== null && feet.y - fl < 0.06;
+    if (ceilingMode) {
+      /* на потолке: высота зафиксирована, гравитации нет */
+      feet.y = ceilingY;
+      vy = 0;
+      onGround = false;
+    } else {
+      const fl = floorY();
+      onGround = fl !== null && feet.y - fl < 0.06;
 
-    if (onGround && has('Space')) { vy = JUMP; onGround = false; }
+      if (onGround && has('Space')) { vy = JUMP; onGround = false; }
 
-    vy -= GRAVITY * dt;
-    feet.y += vy * dt;
+      vy -= GRAVITY * dt;
+      feet.y += vy * dt;
 
-    if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
-    else if (fl === null && floorBase !== null && feet.y < floorBase) {
-      feet.y = floorBase; vy = 0; onGround = true;   // страховка от провала
+      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
+      else if (fl === null && floorBase !== null && feet.y < floorBase) {
+        feet.y = floorBase; vy = 0; onGround = true;   // страховка от провала
+      }
+
+      /* выпал из мира — вернуть на старт */
+      if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
     }
-
-    /* выпал из мира — вернуть на старт */
-    if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
 
     camera.position.set(feet.x, feet.y + EYE, feet.z);
     camera.rotation.set(pitchS, yawS, 0);
@@ -745,7 +798,8 @@ renderer.setAnimationLoop(() => {
     $hud.innerHTML =
       `<b>FPS</b> ${fps} &nbsp; <b>X</b> ${feet.x.toFixed(1)} ` +
       `<b>Y</b> ${feet.y.toFixed(1)} <b>Z</b> ${feet.z.toFixed(1)}` +
-      (floorFound ? '' : ' &nbsp; <b>пол:</b> нет');
+      (floorFound ? '' : ' &nbsp; <b>пол:</b> нет') +
+      ` &nbsp; <b>камера:</b> ${ceilingMode ? 'потолок' : 'пол'}`;
   }
 });
 
