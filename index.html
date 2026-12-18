@@ -569,20 +569,57 @@ const OBJECT_TYPES = {
 const TYPE_LABEL = { duct: 'Воздуховод' };
 
 function normMeshName(s) {
-  return String(s || '').trim().toLowerCase().replace(/\.\d+$/, '');
+  return String(s || '').trim().toLowerCase();
 }
 
-/* тип объекта: смотрим имя узла, имя его геометрии и имена родителей */
+/* Имя меша приходит из Blender/GLTFLoader с «хвостом»:
+   mesh_61_213.001 — копия объекта в Blender;
+   mesh_61_213001  — тот же .001 после того, как загрузчик убрал точку;
+   mesh_61_213_1   — совпадающие имена: загрузчик дописывает _1, _2, … всем, кроме первого.
+   Поэтому сверяем не имя целиком, а его корень: сам ключ + цифровой хвост. */
+function meshTypeByName(raw) {
+  const n = normMeshName(raw);
+  if (!n) return null;
+  for (const key in OBJECT_TYPES) {
+    if (n === key) return OBJECT_TYPES[key];
+    if (!n.startsWith(key)) continue;
+    const rest = n.slice(key.length);
+    if (/^(_\d+)+$/.test(rest)) return OBJECT_TYPES[key];   // mesh_61_213_1, _2, _1_2 …
+    if (/^\.\d+$/.test(rest))  return OBJECT_TYPES[key];   // mesh_61_213.001
+    if (/^\d{1,4}$/.test(rest)) return OBJECT_TYPES[key];   // mesh_61_213001 (.001 без точки)
+  }
+  /* ключ встречается внутри более длинного имени — тоже считаем своим */
+  for (const key in OBJECT_TYPES) {
+    if (n.includes(key)) return OBJECT_TYPES[key];
+  }
+  return null;
+}
+
+/* тип объекта: смотрим имя узла, имя его геометрии, имя материала и имена родителей */
 function objectType(o) {
   for (let x = o; x; x = x.parent) {
-    let t = OBJECT_TYPES[normMeshName(x.name)];
+    let t = meshTypeByName(x.name);
     if (t) return t;
     if (x.geometry) {
-      t = OBJECT_TYPES[normMeshName(x.geometry.name)];
+      t = meshTypeByName(x.geometry.name) ||
+          meshTypeByName(x.geometry.userData && x.geometry.userData.name);
+      if (t) return t;
+    }
+    const mats = Array.isArray(x.material) ? x.material : (x.material ? [x.material] : []);
+    for (const m of mats) {
+      t = meshTypeByName(m && m.name);
       if (t) return t;
     }
   }
   return null;
+}
+
+/* в консоль — как называется меш, если тип не распознан: пригодится, чтобы добавить его в OBJECT_TYPES */
+function logUnrecognized(obj) {
+  const chain = [];
+  for (let x = obj; x; x = x.parent) if (x && x.name) chain.push(x.name);
+  const gname = (obj && obj.geometry && obj.geometry.name) || '—';
+  console.info('[walker] меш не распознан как тип: ' + chain.join(' ← ') + ' | геометрия: ' + gname);
 }
 
 /* сечение воздуховода по габариту меша в его собственных осях (с учётом масштаба):
@@ -616,6 +653,7 @@ function calloutText(obj, n) {
   const raw = String((obj && obj.name) || '').trim();
   const junk = /^(mesh|object|node|primitive|cube|plane|box|sphere|cylinder|group|scene|geometry|buffer|empty|line|circle|grid)(?=$|[\s_.\d-])/i;
   if (raw && !junk.test(raw) && /[A-Za-zА-Яа-яЁё]/.test(raw)) return prettyName(raw);
+  logUnrecognized(obj);
   return 'Сноска ' + n;
 }
 
