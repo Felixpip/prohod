@@ -304,7 +304,7 @@ const hemi = new THREE.HemisphereLight(0xffffff, 0xc2c8d4, 5.5);
 scene.add(hemi);
 scene.add(new THREE.AmbientLight(0xffffff, 8.5));   // общий свет: было 3.5 (+5)
 
-const key = new THREE.DirectionalLight(0xffffff, 4.0);
+const key = new THREE.DirectionalLight(0xfff0dc, 12.0);   // основной свет: было 4.0, тёплый оттенок
 key.position.set(6, 12, 8);
 scene.add(key);
 const key2 = new THREE.DirectionalLight(0xffffff, 3.0);
@@ -692,7 +692,8 @@ function setMode(m) {
 }
 
 function cycleMode() {
-  const next = mode === 'floor' ? 'ceiling' : (mode === 'ceiling' ? 'fly' : 'floor');
+  /* порядок: полёт → потолок → пол → полёт */
+  const next = mode === 'fly' ? 'ceiling' : (mode === 'ceiling' ? 'floor' : 'fly');
   setMode(next);
 }
 
