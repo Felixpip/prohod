@@ -150,7 +150,7 @@
   </svg>
 </button>
 <button id="modeBtn">Камера: <b>полёт</b></button>
-<button id="wallsBtn">Стены: <b>прозрачные</b></button>
+<button id="wallsBtn">Стены: <b>22%</b></button>
 <button id="gyroBtn">📱 Гироскоп</button>
 <div id="vrMsg"><div><span></span></div><div><span></span></div></div>
 <button id="vrExit" aria-label="Выйти из VR">✕</button>
@@ -256,8 +256,39 @@ renderer.toneMappingExposure = 15;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-scene.background = new THREE.Color(0xffffff);
-scene.fog = new THREE.Fog(0xffffff, 40, 120);
+scene.background = new THREE.Color(0xcfe6f7);
+scene.fog = new THREE.Fog(0xd6e8f7, 40, 120);
+
+/* ── небо: градиентный купол вокруг всей сцены ──
+   Цвета заданы на canvas и выводятся без тонмаппинга (toneMapped:false),
+   поэтому экспозиция сцены (15) на небо не влияет — оно всегда голубое. */
+function makeSkyDome() {
+  const c = document.createElement('canvas');
+  c.width = 2; c.height = 512;
+  const g = c.getContext('2d');
+  const gr = g.createLinearGradient(0, 0, 0, 512);
+  gr.addColorStop(0.00, '#2f6cb0');   // зенит
+  gr.addColorStop(0.30, '#5f9bd8');
+  gr.addColorStop(0.46, '#a8cdee');
+  gr.addColorStop(0.50, '#d9ebf8');   // линия горизонта
+  gr.addColorStop(0.53, '#c0d2e0');
+  gr.addColorStop(1.00, '#8a98a8');   // ниже горизонта — дальняя земля
+  g.fillStyle = gr;
+  g.fillRect(0, 0, 2, 512);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const geo = new THREE.SphereGeometry(320, 32, 24);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex, side: THREE.BackSide, fog: false, depthWrite: false, toneMapped: false
+  });
+  const sky = new THREE.Mesh(geo, mat);
+  sky.name = 'sky';
+  sky.renderOrder = -1;       // рисуется раньше всего остального
+  sky.frustumCulled = false;  // камера всегда внутри купола
+  scene.add(sky);
+  return sky;
+}
+makeSkyDome();
 
 const camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 400);
 camera.rotation.order = 'YXZ';
@@ -313,6 +344,7 @@ let mode = 'fly';       // 'floor' | 'ceiling' | 'fly' — старт в пол�
 const MODE_NAMES = { floor: 'пол', ceiling: 'потолок', fly: 'полёт' };
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
+let wallOpacity = 0.22; // текущая прозрачность модели: 1 — непрозрачная, 0 — невидимая
 let vrMode = false;        // стерео-режим для телефона (картонный шлем)
 let vrWalking = false;     // идём ли сейчас (тап по экрану)
 let vrCalibrated = false;
@@ -488,7 +520,7 @@ function makeFloorPlane(box) {
   const size = box.getSize(new THREE.Vector3());
   const geo = new THREE.PlaneGeometry(Math.max(size.x, 1), Math.max(size.z, 1));
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x9a8468, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
+    color: 0x23272e, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
   });
   const m = new THREE.Mesh(geo, mat);
   m.rotation.x = -Math.PI / 2;
@@ -500,6 +532,39 @@ function makeFloorPlane(box) {
   if (floorMeshes) floorMeshes.push(m);
   console.warn(`[walker] в модели пола нет — построил свой на Y=${box.min.y.toFixed(2)}`);
   return m;
+}
+
+/* ── тёмный пол модели: лучами вниз находим меши, лежащие на уровне пола,
+   и перекрашиваем их материалы в тёмный цвет ── */
+const FLOOR_DARK = 0x262a31;
+
+function darkenModelFloor(level, wb) {
+  const ws = wb.getSize(new THREE.Vector3());
+  const nx = Math.max(4, Math.min(20, Math.ceil(ws.x / 0.4)));
+  const nz = Math.max(4, Math.min(20, Math.ceil(ws.z / 0.4)));
+  const targets = colliders.length ? colliders : floorMeshes;
+  const found = new Set();
+  for (let i = 0; i < nx; i++) {
+    for (let j = 0; j < nz; j++) {
+      const x = wb.min.x + (i + 0.5) * ws.x / nx;
+      const z = wb.min.z + (j + 0.5) * ws.z / nz;
+      rayDown.set(_v.set(x, level + 0.35, z), DOWN);
+      rayDown.far = 0.7;
+      const hits = rayDown.intersectObjects(targets, false);
+      if (hits.length && Math.abs(hits[0].point.y - level) < 0.08) found.add(hits[0].object);
+    }
+  }
+  let n = 0;
+  for (const o of found) {
+    const mats = Array.isArray(o.material) ? o.material : [o.material];
+    for (const m of mats) {
+      if (!m || !m.color) continue;
+      m.color.setHex(FLOOR_DARK);
+      m.needsUpdate = true;
+      n++;
+    }
+  }
+  console.info(`[walker] тёмный пол: мешей ${found.size}, материалов ${n}`);
 }
 
 function findSpawn(root) {
@@ -567,23 +632,39 @@ function findSpawn(root) {
                `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
 }
 
-/* Стеклянные стены: включаем прозрачность всей модели.
-   Клавиша T переключает. */
-function applyXray(on) {
-  wallsTransparent = on;
+/* Прозрачность стен: кнопка «Стены» перебирает уровни по кругу
+   100 → 75 → 50 → 22 → 10 → 0 → 100%. Клавиша T — быстрый переключатель
+   прозрачные (22%) / обычные (100%). */
+const OPACITY_STEPS = [1, 0.75, 0.5, 0.22, 0.1, 0];
+
+function applyOpacity(value) {
+  wallOpacity = value;
+  wallsTransparent = value < 0.99;
   if ($wallsBtn) {
-    $wallsBtn.innerHTML = 'Стены: <b>' + (on ? 'прозрачные' : 'обычные') + '</b>';
+    $wallsBtn.innerHTML = 'Стены: <b>' + Math.round(value * 100) + '%</b>';
   }
   for (const o of wallMeshes) {
     const mats = Array.isArray(o.material) ? o.material : [o.material];
     for (const mat of mats) {
       if (!mat) continue;
-      mat.transparent = on;
-      mat.opacity     = on ? 0.22 : 1;
-      mat.depthWrite  = !on;
+      const solid = value >= 0.99;
+      mat.transparent = !solid;
+      mat.opacity     = value;
+      mat.depthWrite  = solid;
       mat.needsUpdate = true;
     }
   }
+}
+
+function cycleWallOpacity() {
+  const i = OPACITY_STEPS.findIndex(s => Math.abs(s - wallOpacity) < 0.02);
+  applyOpacity(OPACITY_STEPS[(i < 0 ? 0 : i + 1) % OPACITY_STEPS.length]);
+  console.info('[walker] прозрачность стен: ' + Math.round(wallOpacity * 100) + '%');
+}
+
+function toggleWallsXray() {
+  applyOpacity(wallOpacity < 0.99 ? 1 : 0.22);
+  console.info('[walker] прозрачность стен: ' + Math.round(wallOpacity * 100) + '%');
 }
 
 /* Переключение «камера на полу / камера на потолке». */
@@ -1098,7 +1179,7 @@ loader.load(MODEL, (gltf) => {
 
   wallMeshes   = meshes;        // «стеклянными» делаем всю модель — стены точно попадут
   doorMeshesRef = doorMeshes;   // эти меши ещё и не мешают ходить
-  applyXray(true);
+  applyOpacity(0.22);
   console.info(`[walker] мешей модели: ${meshes.length}, дверей (проходимых): ${doorMeshes.length}`);
 
   /* col_* прячем и НЕ используем: это грубые коробки по габариту объекта,
@@ -1142,6 +1223,7 @@ loader.load(MODEL, (gltf) => {
       floorFound = true;
       feet.set(spot.x, spot.y + 0.02, spot.z);
       spawn.copy(feet);
+      darkenModelFloor(spot.y, wb);   // пол модели — тёмный
       console.info(`[walker] пол на Y=${spot.y.toFixed(2)}, старт (${spot.x.toFixed(2)}, ${spot.z.toFixed(2)}),`
                  + ` до стены ${spot.free.toFixed(1)} м`);
     } else {
@@ -1517,8 +1599,7 @@ $gyroBtn.addEventListener('click', (e) => {
 
 $wallsBtn.addEventListener('click', (e) => {
   e.stopPropagation();
-  applyXray(!wallsTransparent);
-  console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
+  cycleWallOpacity();
 });
 $vrExit.addEventListener('click', (e) => { e.stopPropagation(); exitVR(); });
 
@@ -1551,10 +1632,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyC') cycleMode();
   if (e.code === 'BracketLeft')  renderer.toneMappingExposure = Math.max(0.5, renderer.toneMappingExposure - 0.5);
   if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
-  if (e.code === 'KeyT') {
-    applyXray(!wallsTransparent);
-    console.info('[walker] стены: ' + (wallsTransparent ? 'полупрозрачные' : 'обычные'));
-  }
+  if (e.code === 'KeyT') toggleWallsXray();
   if (e.code === 'KeyL') setLamp(!lamp.visible);
   if (e.code === 'KeyZ') removeLastCallout();
   if (e.code === 'KeyX') clearCallouts();
