@@ -1298,6 +1298,7 @@ loader.load(MODEL, (gltf) => {
   ready = true;
   $load.classList.add('hidden');
   $hint.classList.remove('hidden');
+  hideHintSoon();                         // подсказка на старте убирается сама через 3 секунды
   $modeBtn.classList.add('on');
   $wallsBtn.classList.add('on');
   if (fsSupported) $fsBtn.classList.add('on');
@@ -1354,14 +1355,26 @@ function lockMouse() {
   } catch (e) { canvas.requestPointerLock(); }
 }
 
+/* подсказка на старте (карточка с клавишами) исчезает сама через 3 секунды */
+const HINT_MS = 3000;
+let hintTimer = 0;
+function hideHintSoon(ms = HINT_MS) {
+  clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => $hint.classList.add('hidden'), ms);
+}
+function hideHintNow() {
+  clearTimeout(hintTimer);
+  $hint.classList.add('hidden');
+}
+
 document.getElementById('start').addEventListener('click', (e) => {
   e.stopPropagation();
   if (!isTouch) lockMouse();
-  else $hint.classList.add('hidden');
+  else hideHintNow();
 });
 $hint.addEventListener('click', () => {
   if (!isTouch) lockMouse();
-  else $hint.classList.add('hidden');
+  else hideHintNow();
 });
 $modeBtn.addEventListener('click', (e) => {
   e.stopPropagation();
@@ -1371,6 +1384,8 @@ $modeBtn.addEventListener('click', (e) => {
 document.addEventListener('pointerlockchange', () => {
   const locked = document.pointerLockElement === canvas;
   $hint.classList.toggle('hidden', locked);
+  if (locked) clearTimeout(hintTimer);   // мышь захвачена — подсказка не нужна
+  else hideHintSoon();                   // вышли из захвата (Esc) — снова прячем через 3 с
   document.getElementById('dot').classList.toggle('on', locked);
 });
 
@@ -1605,7 +1620,7 @@ async function enterVR() {
   stickLook.id = null; stickLook.x = 0; stickLook.y = 0; stickLook.knob.style.transform = 'translate(0,0)';
   lookT.id = null;
 
-  vrMsg('Держите палец на экране — идти. Отпустили — стоп.', 3500);
+  vrMsg('Держите палец на экране — идти. Отпустили — стоп.', 3000);
   console.info('[walker] VR включён');
 }
 
@@ -1651,6 +1666,14 @@ const vrPostMat = new THREE.ShaderMaterial({
     uniform float uK;
     uniform float uAA;
     varying vec2 vUv;
+    /* линейный цвет -> sRGB: в таргете копится цвет после тонмаппинга,
+       а экран ждёт обычные sRGB-значения */
+    vec3 lin2srgb(vec3 c) {
+      c = clamp(c, 0.0, 1.0);
+      vec3 lo = c * 12.92;
+      vec3 hi = 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055;
+      return mix(lo, hi, step(vec3(0.0031308), c));
+    }
     void main() {
       bool left = vUv.x < 0.5;
       vec2 u = vec2(fract(vUv.x * 2.0), vUv.y);       // 0..1 внутри своего глаза
@@ -1661,7 +1684,7 @@ const vrPostMat = new THREE.ShaderMaterial({
       float mask = smoothstep(-uAA, uAA, edge);       // мягкая дуга на кромке
       vec2 uv = clamp(src * 0.5 + 0.5, 0.0, 1.0);
       vec3 col = left ? texture2D(tL, uv).rgb : texture2D(tR, uv).rgb;
-      gl_FragColor = vec4(col * mask, 1.0);           // снаружи — чёрное поле
+      gl_FragColor = vec4(lin2srgb(col) * mask, 1.0); // снаружи — чёрное поле
     }`
 });
 {
@@ -1677,15 +1700,19 @@ function vrEnsureTargets(w, h) {
   const hw = Math.floor(w / 2), hr = w - hw;
   if (vrRT && vrRT.l.width === hw && vrRT.l.height === h) return;
   if (vrRT) { vrRT.l.dispose(); vrRT.r.dispose(); }
+  /* ВАЖНО: colorSpace таргета — линейный. С sRGB three делает мультисемпл-буфер
+     в RGBA8, а текстуру в SRGB8_ALPHA8, и blitFramebuffer отваливается — экран
+     становится чёрным. Поэтому копим линейный цвет (тонмаппинг ACES применяется),
+     а sRGB-кодирование делает линзовый шейдер (lin2srgb). */
   const opts = {
     depthBuffer: true, stencilBuffer: false,
     samples: Math.min(4, renderer.capabilities.maxSamples || 0),
-    colorSpace: THREE.SRGBColorSpace,
+    colorSpace: THREE.LinearSRGBColorSpace,
   };
   const l = new THREE.WebGLRenderTarget(hw, h, opts);
   const r = new THREE.WebGLRenderTarget(hr, h, opts);
   /* isXRRenderTarget: three рисует в таргет «как на экран» — с тонмаппингом
-     и sRGB-кодированием, поэтому цвета и небо в VR совпадают с обычным видом */
+     (экспозиция 15, ACES), поэтому яркость в VR совпадает с обычным видом */
   l.isXRRenderTarget = true;
   r.isXRRenderTarget = true;
   vrRT = { l, r };
