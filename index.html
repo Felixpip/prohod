@@ -633,9 +633,8 @@ function findSpawn(root) {
 }
 
 /* Прозрачность стен: кнопка «Стены» перебирает уровни по кругу
-   100 → 75 → 50 → 22 → 10 → 0 → 100%. Клавиша T — быстрый переключатель
-   прозрачные (22%) / обычные (100%). */
-const OPACITY_STEPS = [1, 0.75, 0.5, 0.22, 0.1, 0];
+   50 → 22 → 10 → 50%. Клавиша T — то же самое. */
+const OPACITY_STEPS = [0.5, 0.22, 0.1];
 
 function applyOpacity(value) {
   wallOpacity = value;
@@ -663,8 +662,7 @@ function cycleWallOpacity() {
 }
 
 function toggleWallsXray() {
-  applyOpacity(wallOpacity < 0.99 ? 1 : 0.22);
-  console.info('[walker] прозрачность стен: ' + Math.round(wallOpacity * 100) + '%');
+  cycleWallOpacity();
 }
 
 /* Переключение «камера на полу / камера на потолке». */
