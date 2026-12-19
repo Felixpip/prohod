@@ -43,9 +43,9 @@
   #dot.on{ display:block; }
   #modeBtn{ position:fixed; right:14px; top:14px; z-index:12; display:none;
             padding:11px 16px; border-radius:10px; cursor:pointer;
-            border:1px solid rgba(0,0,0,.18);
-            background:rgba(255,255,255,.86); color:var(--fg);
-            font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+            border:1px solid rgba(0,0,0,.35);
+            background:transparent; color:var(--fg);
+            font:13px/1.2 inherit; }
   #modeBtn.on{ display:block; }
   #modeBtn b{ color:var(--acc); }
   #hud{ position:fixed; left:12px; bottom:10px; z-index:6; pointer-events:none;
@@ -59,7 +59,7 @@
   /* джойстики: круг, внутри — тёмный круг-ползунок */
   .stick{ position:fixed; bottom:22px; width:120px; height:120px; z-index:14;
           border-radius:50%; border:2px solid rgba(0,0,0,.35);
-          background:rgba(255,255,255,.35); touch-action:none; user-select:none; }
+          background:transparent; touch-action:none; user-select:none; }
   #pad{ left:22px; }
   #lookpad{ right:22px; }
   .stick .knob{ position:absolute; left:50%; top:50%; width:52px; height:52px;
@@ -70,37 +70,37 @@
   .stick .knob svg{ position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
   /* кнопка «на старт» — по центру между кружками, с домиком */
   #homeBtn{ position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:14;
-            width:60px; height:60px; padding:0; border-radius:50%; cursor:pointer;
-            display:grid; place-items:center; color:var(--fg);
-            border:1px solid rgba(0,0,0,.18); background:rgba(255,255,255,.86);
-            backdrop-filter:blur(4px); box-shadow:0 1px 4px rgba(0,0,0,.18);
+            width:60px; height:60px; padding:0; border-radius:0; cursor:pointer;
+            display:grid; place-items:center; color:#fff;
+            border:0; background:transparent; box-shadow:none;
+            filter:drop-shadow(0 1px 3px rgba(0,0,0,.6));
             -webkit-tap-highlight-color:transparent; }
   #homeBtn:active{ transform:translateX(-50%) scale(.94); }
   #homeBtn svg{ width:28px; height:28px; display:block; pointer-events:none; }
   /* круглая кнопка фонарика слева сверху */
   #lampBtn{ position:fixed; left:14px; top:14px; z-index:12; width:46px; height:46px;
             padding:0; border-radius:50%; cursor:pointer; display:grid; place-items:center;
-            border:1px solid rgba(0,0,0,.18); background:rgba(255,255,255,.86);
-            color:var(--fg); backdrop-filter:blur(4px);
+            border:1px solid rgba(0,0,0,.35); background:transparent;
+            color:var(--fg);
             -webkit-tap-highlight-color:transparent; }
   #lampBtn svg{ width:22px; height:22px; display:block; pointer-events:none; }
   #lampBtn .slash{ display:none; }
-  #lampBtn.off{ color:#9aa1ae; background:rgba(255,255,255,.6); }
+  #lampBtn.off{ color:#9aa1ae; background:transparent; }
   #lampBtn.off .rays{ display:none; }
   #lampBtn.off .slash{ display:block; }
   /* кнопки справа сверху: стены, гироскоп; VR — подсказка по центру каждого глаза, выход */
   #wallsBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
              padding:11px 16px; border-radius:10px; cursor:pointer;
-             border:1px solid rgba(0,0,0,.18);
-             background:rgba(255,255,255,.86); color:var(--fg);
-             font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+             border:1px solid rgba(0,0,0,.35);
+             background:transparent; color:var(--fg);
+             font:13px/1.2 inherit; }
   #wallsBtn.on{ display:block; }
   #wallsBtn b{ color:var(--acc); }
   #gyroBtn{ position:fixed; right:14px; top:112px; z-index:12; display:none;
             padding:11px 16px; border-radius:10px; cursor:pointer;
-            border:1px solid rgba(0,0,0,.18);
-            background:rgba(255,255,255,.86); color:var(--fg);
-            font:13px/1.2 inherit; backdrop-filter:blur(4px); }
+            border:1px solid rgba(0,0,0,.35);
+            background:transparent; color:var(--fg);
+            font:13px/1.2 inherit; }
   #gyroBtn.on{ display:block; }
   #gyroBtn.act{ border-color:var(--acc); color:var(--acc); }
   body.vr #gyroBtn{ display:none !important; }
@@ -150,7 +150,7 @@
   </svg>
 </button>
 <button id="modeBtn">Камера: <b>полёт</b></button>
-<button id="wallsBtn">Стены: <b>22%</b></button>
+<button id="wallsBtn">Прозр.: <b>22%</b></button>
 <button id="gyroBtn">📱 Гироскоп</button>
 <div id="vrMsg"><div><span></span></div><div><span></span></div></div>
 <button id="vrExit" aria-label="Выйти из VR">✕</button>
@@ -370,7 +370,7 @@ const $lampBtn = document.getElementById('lampBtn');
 const $homeBtn = document.getElementById('homeBtn');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка «Стены» — прозрачные стены</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска; тап по номеру — убрать, по тексту — изменить подпись</div>`
+  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка «Прозр.» — прозрачность стен</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска; тап по номеру — убрать, по тексту — изменить подпись</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -492,15 +492,16 @@ function findFloorAndSpawn(wb) {
   for (const c of cands) { cx += c.x; cz += c.z; }
   cx /= cands.length; cz /= cands.length;
 
-  /* самая просторная точка; при равенстве — ближе к центру пола */
+  /* старт — в центре комнаты: ближайшая к центру пола свободная точка */
   const maxDist = Math.max(ws.x, ws.z, 10);
-  let best = null, bestScore = -Infinity;
+  let best = null, bestD = Infinity;
   for (const c of cands) {
     if (!hasClearance(c.x, level, c.z)) continue;
-    const free = freeDistAt(c.x, level, c.z, maxDist);
     const dCen = Math.hypot(c.x - cx, c.z - cz);
-    const score = free * 4 - dCen;
-    if (score > bestScore) { bestScore = score; best = { x: c.x, y: level, z: c.z, free }; }
+    if (dCen < bestD) {
+      bestD = dCen;
+      best = { x: c.x, y: level, z: c.z, free: freeDistAt(c.x, level, c.z, maxDist) };
+    }
   }
   return best;
 }
@@ -632,7 +633,7 @@ function findSpawn(root) {
                `(${best.x.toFixed(2)}, ${best.z.toFixed(2)})`);
 }
 
-/* Прозрачность стен: кнопка «Стены» перебирает уровни по кругу
+/* Прозрачность стен: кнопка «Прозр.» перебирает уровни по кругу
    50 → 22 → 10 → 50%. Клавиша T — то же самое. */
 const OPACITY_STEPS = [0.5, 0.22, 0.1];
 
@@ -640,7 +641,7 @@ function applyOpacity(value) {
   wallOpacity = value;
   wallsTransparent = value < 0.99;
   if ($wallsBtn) {
-    $wallsBtn.innerHTML = 'Стены: <b>' + Math.round(value * 100) + '%</b>';
+    $wallsBtn.innerHTML = 'Прозр.: <b>' + Math.round(value * 100) + '%</b>';
   }
   for (const o of wallMeshes) {
     const mats = Array.isArray(o.material) ? o.material : [o.material];
