@@ -1507,7 +1507,7 @@ function endTouch(e) {
     /* все пальцы подняты — остановились */
     if (e.touches.length === 0 && vrWalking) {
       vrWalking = false;
-      vrMsg('Стоим. Держите палец — идти', 1400);
+      vrMsg('Стоим.', 1400);
       console.info('[walker] VR: стоп');
     }
     return;
@@ -1592,6 +1592,7 @@ function gyroQuat(out) {
 }
 
 let vrMsgTimer = 0;
+let vrHintShown = false;   // подсказка «Держите палец…» — один раз, при первом входе в VR
 function vrMsg(text, ms = 2200) {
   const spans = $vrMsg.querySelectorAll('span');
   spans.forEach(s => s.textContent = text);
@@ -1639,7 +1640,10 @@ async function enterVR() {
   stickLook.id = null; stickLook.x = 0; stickLook.y = 0; stickLook.knob.style.transform = 'translate(0,0)';
   lookT.id = null;
 
-  vrMsg('Держите палец на экране — идти. Отпустили — стоп.', 3000);
+  if (!vrHintShown) {              // один раз при старте, при следующих входах в VR — без подсказки
+    vrHintShown = true;
+    vrMsg('Держите палец на экране — идти. Отпустили — стоп.', 3000);
+  }
   console.info('[walker] VR включён');
 }
 
