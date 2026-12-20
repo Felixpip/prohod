@@ -32,6 +32,9 @@
   #load .label{ font-size:13px; color:var(--dim); margin-bottom:10px; }
   #load .bar{ height:3px; border-radius:2px; background:#e0e4ea; overflow:hidden; }
   #load .fill{ height:100%; width:0%; background:var(--acc); transition:width .18s ease; }
+  /* сжатый ответ: настоящий размер неизвестен — полоса «бежит» */
+  #load.indet .fill{ width:35%; transition:none; animation:loadSlide 1.1s ease-in-out infinite; }
+  @keyframes loadSlide{ 0%{ transform:translateX(-110%); } 100%{ transform:translateX(300%); } }
   #load .pct{ margin-top:8px; font:12px ui-monospace,Menlo,monospace; color:#6b7280; }
   #err{ position:fixed; inset:0; display:none; place-items:center; padding:28px;
         background:#ffffff; z-index:40; text-align:center; }
@@ -1161,6 +1164,17 @@ function calloutNear(clientX, clientY, radius) {
 
 /* ═══════════════════════════ загрузка модели ═══════════════════════════ */
 
+/* ── прогресс загрузки: сжат ли room.glb? ──
+   GitHub Pages и большинство хостингов отдают файлы с gzip/brotli. Тогда
+   браузер сообщает ev.loaded в распакованных байтах, а ev.total — сжатый
+   размер из Content-Length. GLB жмётся примерно в 6 раз, поэтому вместо
+   «60%» получалось «600%». Спрашиваем у сервера (HEAD), сжат ли ответ:
+   false — показываем процент, true — мегабайты, null — ещё не знаем. */
+let modelPacked = null;
+fetch(MODEL, { method: 'HEAD' })
+  .then((r) => { modelPacked = !!r.headers.get('content-encoding'); })
+  .catch(() => { modelPacked = false; });
+
 loader.load(MODEL, (gltf) => {
   const root = gltf.scene;
 
@@ -1315,12 +1329,17 @@ loader.load(MODEL, (gltf) => {
   );
 },
 (ev) => {
-  if (ev.lengthComputable) {
-    const p = Math.round(ev.loaded / ev.total * 100);
+  const mb = ev.loaded < 1048576 ? Math.max(1, Math.round(ev.loaded / 1024)) + ' КБ' : (ev.loaded / 1048576).toFixed(1) + ' МБ';
+  /* Процент честный только если ответ не сжат и total не врёт: при gzip
+     loaded — распакованные байты, total — сжатый размер, и выходит «600%». */
+  const honest = modelPacked === false && ev.lengthComputable && ev.total > 0 && ev.loaded <= ev.total;
+  if (honest) {
+    const p = Math.min(100, Math.round(ev.loaded / ev.total * 100));
     $fill.style.width = p + '%';
     $pct.textContent  = p + '%';
   } else {
-    $pct.textContent = (ev.loaded / 1048576).toFixed(1) + ' МБ';
+    $load.classList.add('indet');   // полоса «бежит», показываем мегабайты
+    $pct.textContent = mb;
   }
 },
 (err) => {
