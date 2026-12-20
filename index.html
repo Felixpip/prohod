@@ -133,6 +133,18 @@
   #fsBtn .shrink{ display:none; }
   #fsBtn.fs .expand{ display:none; }
   #fsBtn.fs .shrink{ display:block; }
+  /* круглая кнопка музыки — рядом с «во весь экран» (слева сверху) */
+  #musicBtn{ position:fixed; left:126px; top:14px; z-index:12; width:46px; height:46px;
+             padding:0; border-radius:50%; cursor:pointer; display:none; place-items:center;
+             border:1px solid rgba(0,0,0,.35); background:transparent;
+             color:var(--fg); -webkit-tap-highlight-color:transparent; }
+  #musicBtn.on{ display:grid; }
+  #musicBtn svg{ width:22px; height:22px; display:block; pointer-events:none; }
+  #musicBtn .slash{ display:none; }
+  #musicBtn.off{ color:#9aa1ae; }
+  #musicBtn.off .wave{ display:none; }
+  #musicBtn.off .slash{ display:block; }
+  body.vr #musicBtn{ display:none !important; }
   /* кнопки справа сверху: стены, гироскоп; VR — подсказка по центру каждого глаза, выход */
   #wallsBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
              padding:11px 16px; border-radius:10px; cursor:pointer;
@@ -271,6 +283,22 @@
       <path d="M3.5 11.5 L12 4 L20.5 11.5"/>
       <path d="M6 10 V20 H18 V10"/>
       <path d="M10 20 V14.5 H14 V20"/>
+    </g>
+  </svg>
+</button>
+<audio id="bgm" src="Lokijar - reloadZ.ogg" loop preload="auto"></audio>
+<button id="musicBtn" aria-label="Музыка: вкл" aria-pressed="true" title="Музыка: вкл — нажмите, чтобы переключить (M)">
+  <svg class="wave" viewBox="0 0 24 24" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z" fill="currentColor" stroke="none"/>
+      <path d="M15.5 9 Q17.5 12 15.5 15"/>
+      <path d="M18 6.5 Q21.5 12 18 17.5"/>
+    </g>
+  </svg>
+  <svg class="slash" viewBox="0 0 24 24" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+      <path d="M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z" fill="currentColor" stroke="none"/>
+      <path d="M15 9.5 L20 14.5"/><path d="M20 9.5 L15 14.5"/>
     </g>
   </svg>
 </button>
@@ -1953,6 +1981,56 @@ function toggleFlyScheme() {
 $quadBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleFlyScheme(); });
 refreshQuadBtn();
 
+/* ── фоновая музыка: трек «Lokijar - reloadZ.ogg» играет по кругу (loop) ──
+   Браузеры не дают включать звук до действия пользователя, поэтому запуск — с первого жеста
+   (клик/касание/клавиша). Кнопка с динамиком слева сверху или клавиша M — вкл/выкл;
+   выбор помнится в браузере. Во вкладке в фоне музыка встаёт на паузу и продолжается при возврате. */
+const $bgm = document.getElementById('bgm');
+const $musicBtn = document.getElementById('musicBtn');
+const MUSIC_KEY = 'walker_music_muted_v1';
+let musicMuted = false;
+try { musicMuted = localStorage.getItem(MUSIC_KEY) === '1'; } catch (e) { /* localStorage недоступен */ }
+let musicStarted = false;
+$bgm.volume = 0.4;
+
+function refreshMusicBtn() {
+  const on = !musicMuted;
+  $musicBtn.classList.toggle('off', !on);
+  $musicBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+  const label = on ? 'Музыка: вкл' : 'Музыка: выкл';
+  $musicBtn.setAttribute('aria-label', label);
+  $musicBtn.title = label + ' — нажмите, чтобы переключить (M)';
+}
+function startMusic() {
+  if (musicMuted || !$bgm.paused) return;
+  const p = $bgm.play();
+  if (p && p.then) p.then(() => { musicStarted = true; }).catch(() => { /* нужен жест или формат не поддержан */ });
+}
+function toggleMusic() {
+  musicMuted = !musicMuted;
+  try { localStorage.setItem(MUSIC_KEY, musicMuted ? '1' : '0'); } catch (e) { /* ignore */ }
+  if (musicMuted) { $bgm.pause(); }
+  else { startMusic(); }
+  refreshMusicBtn();
+  console.info('[walker] музыка: ' + (musicMuted ? 'выкл' : 'вкл'));
+}
+$musicBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleMusic(); });
+$bgm.addEventListener('canplaythrough', () => $musicBtn.classList.add('on'));
+$bgm.addEventListener('loadeddata', () => $musicBtn.classList.add('on'));
+$bgm.addEventListener('error', () => {
+  $musicBtn.classList.remove('on');
+  console.info('[walker] музыка: файл «' + $bgm.getAttribute('src') + '» не найден или формат не поддерживается');
+});
+refreshMusicBtn();
+/* первый жест на странице — запускаем музыку */
+addEventListener('pointerdown', () => startMusic(), { capture: true, passive: true, once: true });
+addEventListener('keydown', () => startMusic(), { capture: true, once: true });
+/* вкладка в фоне — пауза, вернулись — продолжаем */
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { $bgm.pause(); }
+  else if (musicStarted && !musicMuted) { startMusic(); }
+});
+
 /* ── полноэкранный режим: кнопка рядом с фонариком или клавиша F ── */
 const fsEl = document.documentElement;
 const fsSupported = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
@@ -2000,6 +2078,7 @@ addEventListener('keydown', (e) => {
   if (e.code === 'BracketRight') renderer.toneMappingExposure = Math.min(30, renderer.toneMappingExposure + 0.5);
   if (e.code === 'KeyT') toggleWallsXray();
   if (e.code === 'KeyL') setLamp(!lamp.visible);
+  if (e.code === 'KeyM') toggleMusic();
   if (e.code === 'KeyF') toggleFullscreen();
   if (e.code === 'KeyZ') removeLastCallout();
   if (e.code === 'KeyX') clearCallouts();
