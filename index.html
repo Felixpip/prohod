@@ -93,6 +93,15 @@
             -webkit-tap-highlight-color:transparent; }
   #homeBtn:active{ transform:translateX(-50%) scale(.94); }
   #homeBtn svg{ width:28px; height:28px; display:block; pointer-events:none; }
+  /* кнопка схемы управления джойстиками в полёте (квадрокоптер / обычная) — над домиком */
+  #quadBtn{ position:fixed; left:50%; bottom:90px; transform:translateX(-50%); z-index:14;
+            width:46px; height:46px; padding:0; border-radius:50%; cursor:pointer;
+            display:grid; place-items:center;
+            border:1px solid rgba(0,0,0,.35); background:transparent;
+            color:var(--fg); -webkit-tap-highlight-color:transparent; }
+  #quadBtn:active{ transform:translateX(-50%) scale(.94); }
+  #quadBtn svg{ width:26px; height:26px; display:block; pointer-events:none; }
+  #quadBtn.quad{ border-color:var(--acc); color:var(--acc); }
   /* круглая кнопка фонарика слева сверху */
   #lampBtn{ position:fixed; left:14px; top:14px; z-index:12; width:46px; height:46px;
             padding:0; border-radius:50%; cursor:pointer; display:grid; place-items:center;
@@ -140,7 +149,7 @@
   body.vr #vrBtn{ display:none !important; }
   body.gyro #lookpad{ display:none; }
   body.vr #wallsBtn, body.vr #modeBtn, body.vr .stick, body.vr #hud, body.vr #dot,
-  body.vr #lampBtn, body.vr #homeBtn, body.vr #fsBtn, body.vr .flyBtn{ display:none !important; }
+  body.vr #lampBtn, body.vr #homeBtn, body.vr #fsBtn, body.vr #quadBtn, body.vr .flyBtn{ display:none !important; }
   #vrMsg{ position:fixed; inset:0; z-index:15; display:none; pointer-events:none; }
   body.vr #vrMsg{ display:flex; }
   #vrMsg div{ width:50%; display:flex; align-items:center; justify-content:center; padding:0 10px; }
@@ -253,6 +262,21 @@
       <path d="M6 10 V20 H18 V10"/>
       <path d="M10 20 V14.5 H14 V20"/>
     </g>
+  </svg>
+</button>
+<button id="quadBtn" aria-label="Управление полётом: квадрокоптер" aria-pressed="true" title="Управление полётом: квадрокоптер">
+  <svg viewBox="0 0 24 24" aria-hidden="true">
+    <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+      <ellipse cx="4.6" cy="5.2" rx="2.9" ry="1.15"/>
+      <ellipse cx="19.4" cy="5.2" rx="2.9" ry="1.15"/>
+      <ellipse cx="4.6" cy="18.8" rx="2.9" ry="1.15"/>
+      <ellipse cx="19.4" cy="18.8" rx="2.9" ry="1.15"/>
+      <path d="M6.7 6.9 L9.9 10.1"/>
+      <path d="M17.3 6.9 L14.1 10.1"/>
+      <path d="M6.7 17.1 L9.9 13.9"/>
+      <path d="M17.3 17.1 L14.1 13.9"/>
+    </g>
+    <rect x="9.4" y="9.4" width="5.2" height="5.2" rx="1.3" fill="currentColor"/>
   </svg>
 </button>
 <div id="load">
@@ -414,6 +438,13 @@ let ceilB = null;       // границы крыши {minX,maxX,minZ,maxZ}
 let flyB = null;        // границы полёта {minX,maxX,minZ,maxZ,minY,maxY}
 let flyStart = null;    // откуда начинается полёт
 let mode = 'fly';       // 'floor' | 'ceiling' | 'fly' — старт в полёте
+/* схема джойстиков в полёте: 'quad' — как на квадрокоптере (Mode 2),
+   'plain' — прежняя (левый круг — идти/вбок, правый — поворот обзора). Выбор помнится в браузере. */
+let flyScheme = 'quad';
+try {
+  const sv = localStorage.getItem('walker_fly_scheme_v1');
+  if (sv === 'quad' || sv === 'plain') flyScheme = sv;
+} catch (e) { /* localStorage недоступен — остаёмся на квадрокоптере */ }
 const MODE_NAMES = { floor: 'пол', ceiling: 'потолок', fly: 'полёт' };
 let wallMeshes = [];    // стены (высокие тонкие меши) — их делаем прозрачными
 let wallsTransparent = true;
@@ -443,11 +474,12 @@ const $callouts = document.getElementById('callouts');
 const $lampBtn = document.getElementById('lampBtn');
 const $fsBtn  = document.getElementById('fsBtn');
 const $homeBtn = document.getElementById('homeBtn');
+const $quadBtn = document.getElementById('quadBtn');
 const $flyUp = document.getElementById('flyUp');
 const $flyDn = document.getElementById('flyDn');
 
 $keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти</div><div>Правый круг — поворот</div><div>Палец по экрану — обзор</div><div>Кнопка «Прозр.» — прозрачность стен</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска; тап по номеру — убрать, по тексту — изменить подпись</div><div>Кнопка ⛶ рядом с фонариком — во весь экран</div><div>Кнопка с очками справа — VR режим (картонный шлем)</div>`
+  ? `<div>Левый круг — идти; в полёте — вверх/вниз и поворот</div><div>Правый круг — поворот; в полёте — вперёд/назад и вбок</div><div>Палец по экрану — обзор</div><div>Кнопка «Прозр.» — прозрачность стен</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска; тап по номеру — убрать, по тексту — изменить подпись</div><div>Кнопка ⛶ рядом с фонариком — во весь экран</div><div>Кнопка с очками справа — VR режим (картонный шлем)</div>`
   : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
@@ -1892,6 +1924,24 @@ function resetToStart() {
 }
 $homeBtn.addEventListener('click', (e) => { e.stopPropagation(); resetToStart(); });
 
+/* кнопка над домиком — переключение схемы управления джойстиками в полёте */
+function refreshQuadBtn() {
+  const quad = flyScheme === 'quad';
+  const label = quad ? 'Управление полётом: квадрокоптер' : 'Управление полётом: обычное';
+  $quadBtn.classList.toggle('quad', quad);
+  $quadBtn.setAttribute('aria-pressed', quad ? 'true' : 'false');
+  $quadBtn.setAttribute('aria-label', label);
+  $quadBtn.title = label + ' — нажмите, чтобы переключить';
+}
+function toggleFlyScheme() {
+  flyScheme = flyScheme === 'quad' ? 'plain' : 'quad';
+  try { localStorage.setItem('walker_fly_scheme_v1', flyScheme); } catch (e) { /* ignore */ }
+  refreshQuadBtn();
+  console.info('[walker] управление в полёте: ' + (flyScheme === 'quad' ? 'квадрокоптер' : 'обычное'));
+}
+$quadBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleFlyScheme(); });
+refreshQuadBtn();
+
 /* ── полноэкранный режим: кнопка рядом с фонариком или клавиша F ── */
 const fsEl = document.documentElement;
 const fsSupported = !!(fsEl.requestFullscreen || fsEl.webkitRequestFullscreen);
@@ -2029,36 +2079,62 @@ renderer.setAnimationLoop(() => {
     if (has('KeyD','ArrowRight')) str += 1;
     if (has('KeyA','ArrowLeft'))  str -= 1;
 
-    /* левый круг — движение */
-    fwd += -stickMove.y;
-    str +=  stickMove.x;
-
-    /* правый круг — поворот (медленнее, чтобы не проскакивать мимо) */
-    yaw  -= stickLook.x * STICK_TURN_YAW * dt;
-    pitch = Math.max(-1.45, Math.min(1.45, pitch - stickLook.y * STICK_TURN_PITCH * dt));
+    /* ДЖОЙСТИКИ.
+       Полёт — как на квадрокоптере (Mode 2):
+         левый круг  — тяга вверх/вниз и поворот влево/вправо;
+         правый круг — вперёд/назад и вбок (наклон), камеру не крутит.
+       «Пол» и «потолок» — как раньше:
+         левый круг — идти/вбок, правый — поворот обзора. */
+    let thr = 0;                              // тяга: +1 вверх, −1 вниз
+    if (mode === 'fly' && flyScheme === 'quad') {
+      thr += -stickMove.y;                    // левый круг вверх — подъём, вниз — спуск
+      yaw  -= stickMove.x * STICK_TURN_YAW * dt;   // левый круг влево/вправо — поворот
+      fwd  += -stickLook.y;                   // правый круг вверх — вперёд, вниз — назад
+      str  +=  stickLook.x;                   // правый круг вправо/влево — вбок
+    } else {
+      /* «пол», «потолок» и прежняя схема полёта */
+      fwd += -stickMove.y;
+      str +=  stickMove.x;
+      yaw  -= stickLook.x * STICK_TURN_YAW * dt;
+      pitch = Math.max(-1.45, Math.min(1.45, pitch - stickLook.y * STICK_TURN_PITCH * dt));
+    }
 
     /* VR: идём вперёд, пока включён шаг (тап по экрану) */
     if (vrMode) {
       fwd = vrWalking ? 1 : 0;
       str = 0;
+      thr = 0;
     }
 
     const mag = Math.hypot(fwd, str);
     if (mag > 1) { fwd /= mag; str /= mag; }
 
     if (mode === 'fly') {
-      /* ПОЛЁТ: летим куда смотрим, без гравитации и без столкновений */
+      /* ПОЛЁТ: без гравитации и без столкновений. Две схемы (кнопка над домиком):
+         'quad'  — вперёд/назад и вбок по горизонту, вверх/вниз — тяга левым кругом;
+         'plain' — летим куда смотрим, правый круг — поворот обзора (как было раньше). */
       const spd = (has('ShiftLeft','ShiftRight') ? RUN : FLY_SPEED) * dt;
-      const cp = Math.cos(pitchS), sp = Math.sin(pitchS);
-      const fx = -Math.sin(yawS) * cp, fz = -Math.cos(yawS) * cp;
-      const rx =  Math.cos(yawS),      rz = -Math.sin(yawS);
+      const rx =  Math.cos(yawS), rz = -Math.sin(yawS);
 
-      feet.x += (fx * fwd + rx * str) * spd;
-      feet.y +=  sp * fwd * spd;
-      feet.z += (fz * fwd + rz * str) * spd;
+      if (flyScheme === 'quad') {
+        const fx = -Math.sin(yawS), fz = -Math.cos(yawS);
+        feet.x += (fx * fwd + rx * str) * spd;
+        feet.z += (fz * fwd + rz * str) * spd;
 
-      if (has('Space') || flyHold.up)   feet.y += spd;  // вверх
-      if (has('KeyQ')  || flyHold.down) feet.y -= spd;  // вниз
+        let up = thr;                                      // левый круг — тяга
+        if (has('Space') || flyHold.up)   up += 1;         // вверх (клавиша / кнопка ↑)
+        if (has('KeyQ')  || flyHold.down) up -= 1;         // вниз (клавиша / кнопка ↓)
+        feet.y += Math.max(-1, Math.min(1, up)) * spd;
+      } else {
+        const cp = Math.cos(pitchS), sp = Math.sin(pitchS);
+        const fx = -Math.sin(yawS) * cp, fz = -Math.cos(yawS) * cp;
+        feet.x += (fx * fwd + rx * str) * spd;
+        feet.y +=  sp * fwd * spd;
+        feet.z += (fz * fwd + rz * str) * spd;
+
+        if (has('Space') || flyHold.up)   feet.y += spd;   // вверх
+        if (has('KeyQ')  || flyHold.down) feet.y -= spd;   // вниз
+      }
 
       /* не улетаем в бесконечность */
       feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x));
