@@ -73,8 +73,8 @@
   .stick .knob svg{ position:absolute; left:0; top:0; width:100%; height:100%; pointer-events:none; }
   /* кнопки «вверх»/«вниз» в режиме полёта: маленькие круги с чёрной стрелкой
      у джойстика движения (#pad); видны только в полёте — класс .on ставит setMode.
-     Центры кнопок лежат на окружности радиуса 83px от центра джойстика (60+21+2px зазор):
-     верхняя-правая дуга (sin30=41.5px) и верхняя-левая дуга. */
+     Обе кнопки — над «своими» джойстиками, центр на окружности радиуса ~83px от центра
+     джойстика (60+21+2px зазор): «вниз» — у левого (движение), «вверх» — у правого (обзор). */
   .flyBtn{ position:fixed; bottom:133px; width:42px; height:42px; padding:0; z-index:14;
            border-radius:50%; border:2px solid rgba(0,0,0,.35); background:transparent;
            color:#111; display:none; place-items:center; cursor:pointer;
@@ -82,8 +82,8 @@
   .flyBtn.on{ display:grid; }
   .flyBtn.act{ background:rgba(0,0,0,.14); }
   .flyBtn svg{ width:24px; height:24px; display:block; pointer-events:none; }
-  #flyUp{ left:103px; }
-  #flyDn{ left:20px; }
+  #flyUp{ right:20px; }     /* справа у правого джойстика (зеркально «вниз») */
+  #flyDn{ left:20px; }      /* слева у левого джойстика */
   /* кнопка «на старт» — по центру между кружками, с домиком */
   #homeBtn{ position:fixed; left:50%; bottom:22px; transform:translateX(-50%); z-index:14;
             width:60px; height:60px; padding:0; border-radius:0; cursor:pointer;
@@ -2077,8 +2077,10 @@ renderer.setAnimationLoop(() => {
         feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x + dx));
         feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z + dz));
       } else {
-        moveAxis('x', dx);
-        moveAxis('z', dz);
+        /* пол: идём сквозь стены и мебель — без столкновений (moveAxis/obstacleDist
+           остаются только для справки; границы — как у полёта, чтобы не уйти в бесконечность) */
+        feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x + dx));
+        feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z + dz));
       }
     }
 
