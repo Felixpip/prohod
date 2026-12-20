@@ -25,6 +25,15 @@
   #hint .cta{ margin-top:20px; padding:11px 22px; border:0; border-radius:10px;
               background:var(--acc); color:#fff; font-size:15px; font-weight:600;
               cursor:pointer; width:100%; }
+  /* низкие экраны (телефон в ландшафте): та же подсказка, что на планшете, но компактнее,
+     чтобы кнопка «Начать» помещалась; если всё равно не влезает — карточка прокручивается */
+  @media (max-height: 520px){
+    #hint{ padding:12px; overflow-y:auto; }
+    #hint .card{ max-width:560px; }
+    #hint h1{ font-size:16px; margin-bottom:8px; }
+    #hint .keys{ font-size:12px; gap:4px; margin-top:10px; }
+    #hint .cta{ margin-top:12px; padding:9px 16px; }
+  }
   #load{ position:fixed; inset:0; display:grid; place-items:center; background:#ffffff;
          z-index:30; transition:opacity .3s; }
   #load.hidden{ opacity:0; pointer-events:none; }
@@ -96,9 +105,10 @@
   /* кнопка схемы управления джойстиками в полёте (квадрокоптер / обычная) — над домиком */
   #quadBtn{ position:fixed; left:50%; bottom:90px; transform:translateX(-50%); z-index:14;
             width:46px; height:46px; padding:0; border-radius:50%; cursor:pointer;
-            display:grid; place-items:center;
+            display:none; place-items:center;
             border:1px solid rgba(0,0,0,.35); background:transparent;
             color:var(--fg); -webkit-tap-highlight-color:transparent; }
+  #quadBtn.on{ display:grid; }   /* видна только в режиме «полёт» — класс ставит setMode */
   #quadBtn:active{ transform:translateX(-50%) scale(.94); }
   #quadBtn svg{ width:26px; height:26px; display:block; pointer-events:none; }
   #quadBtn.quad{ border-color:var(--acc); color:var(--acc); }
@@ -478,9 +488,9 @@ const $quadBtn = document.getElementById('quadBtn');
 const $flyUp = document.getElementById('flyUp');
 const $flyDn = document.getElementById('flyDn');
 
-$keys.innerHTML = isTouch
-  ? `<div>Левый круг — идти; в полёте — вверх/вниз и поворот</div><div>Правый круг — поворот; в полёте — вперёд/назад и вбок</div><div>Палец по экрану — обзор</div><div>Кнопка «Прозр.» — прозрачность стен</div><div>Кнопка «Гироскоп» — обзор поворотом телефона</div><div>Тап по объекту — сноска; тап по номеру — убрать, по тексту — изменить подпись</div><div>Кнопка ⛶ рядом с фонариком — во весь экран</div><div>Кнопка с очками справа — VR режим (картонный шлем)</div>`
-  : `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
+/* Подсказка на старте — одна для всех устройств: тот же вид, что на планшете
+   (плашки клавиш <kbd> и текст), независимо от сенсорного экрана. */
+$keys.innerHTML = `<div><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> идти</div>
      <div><kbd>мышь</kbd> смотреть</div>
      <div><kbd>Shift</kbd> бежать</div>
      <div><kbd>Space</kbd> прыжок &nbsp; <kbd>Q</kbd> вниз (в полёте)</div>
@@ -791,6 +801,7 @@ function setMode(m) {
   const isFly = m === 'fly';
   $flyUp.classList.toggle('on', isFly);
   $flyDn.classList.toggle('on', isFly);
+  $quadBtn.classList.toggle('on', isFly);   // кнопка схемы стиков — только в полёте
   if (!isFly) { flyHold.up = false; flyHold.down = false; }
 
   if (m === 'ceiling') {
