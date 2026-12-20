@@ -53,8 +53,8 @@
         border-radius:50%; background:#111; opacity:.55; pointer-events:none; z-index:5;
         box-shadow:0 0 0 1px rgba(255,255,255,.7); display:none; }
   #dot.on{ display:block; }
-  /* прицел в полёте: перекрестие с просветом в центре (видно и на телефоне) */
-  #dot.fly{ width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:0; opacity:.95;
+  /* перекрестие в полёте: полупрозрачное, видно и на телефоне */
+  #dot.fly{ width:22px; height:22px; margin:-11px 0 0 -11px; border-radius:0; opacity:.55;
             background:
               linear-gradient(#fff,#fff) 50% 0/2px 7px no-repeat,
               linear-gradient(#fff,#fff) 50% 100%/2px 7px no-repeat,
@@ -156,28 +156,6 @@
   #musicBtn.off .wave{ display:none; }
   #musicBtn.off .slash{ display:block; }
   body.vr #musicBtn{ display:none !important; }
-  /* круглая кнопка качества графики — рядом с музыкой (слева сверху) */
-  #qualityBtn{ position:fixed; left:182px; top:14px; z-index:12; width:46px; height:46px;
-               padding:0; border-radius:50%; cursor:pointer; display:none; place-items:center;
-               border:1px solid rgba(0,0,0,.35); background:transparent;
-               color:var(--fg); -webkit-tap-highlight-color:transparent; }
-  #qualityBtn.on{ display:grid; }
-  #qualityBtn svg{ width:22px; height:22px; display:block; pointer-events:none; }
-  #qualityBtn .bolt{ display:none; }
-  #qualityBtn.perf{ color:var(--acc); border-color:var(--acc); }
-  #qualityBtn.perf .gem{ display:none; }
-  #qualityBtn.perf .bolt{ display:block; }
-  /* ползунок скорости полёта — сверху по центру, только в режиме «полёт» */
-  #speedBox{ position:fixed; left:50%; top:14px; transform:translateX(-50%); z-index:12;
-             display:none; align-items:center; gap:8px; padding:8px 12px;
-             border:1px solid rgba(0,0,0,.35); border-radius:10px;
-             background:rgba(255,255,255,.72); -webkit-backdrop-filter:blur(4px); backdrop-filter:blur(4px);
-             color:var(--fg); font-size:12px; line-height:1.2; white-space:nowrap; }
-  #speedBox.on{ display:flex; }
-  #speedBox label{ color:var(--dim); }
-  #speedBox input{ width:120px; margin:0; accent-color:var(--acc); cursor:pointer; touch-action:auto; }
-  #speedVal{ min-width:56px; text-align:right; color:var(--acc); font-weight:600; font-variant-numeric:tabular-nums; }
-  @media (max-width: 520px){ #speedBox{ top:68px; } }   /* узкий экран: чтобы не налезал на кнопки слева */
   /* кнопки справа сверху: стены, гироскоп; VR — подсказка по центру каждого глаза, выход */
   #wallsBtn{ position:fixed; right:14px; top:64px; z-index:12; display:none;
              padding:11px 16px; border-radius:10px; cursor:pointer;
@@ -205,7 +183,6 @@
   body.gyro #lookpad{ display:none; }
   body.vr #wallsBtn, body.vr #modeBtn, body.vr .stick, body.vr #hud, body.vr #dot,
   body.vr #lampBtn, body.vr #homeBtn, body.vr #fsBtn, body.vr #quadBtn, body.vr .flyBtn,
-  body.vr #qualityBtn, body.vr #speedBox{ display:none !important; }
   #vrMsg{ position:fixed; inset:0; z-index:15; display:none; pointer-events:none; }
   body.vr #vrMsg{ display:flex; }
   #vrMsg div{ width:50%; display:flex; align-items:center; justify-content:center; padding:0 10px; }
@@ -303,11 +280,6 @@
     </g>
   </svg>
 </button>
-<div id="speedBox" role="group" aria-label="Скорость полёта">
-  <label for="speedRange">Скорость</label>
-  <input id="speedRange" type="range" min="1" max="12" step="0.5" value="3" aria-label="Скорость полёта, м/с">
-  <span id="speedVal">3.0 м/с</span>
-</div>
 <div id="lookpad" class="stick">
   <div class="knob">
     <svg viewBox="0 0 52 52" aria-hidden="true">
@@ -339,18 +311,6 @@
       <path d="M4 9.5 H7.5 L12 5.5 V18.5 L7.5 14.5 H4 Z" fill="currentColor" stroke="none"/>
       <path d="M15 9.5 L20 14.5"/><path d="M20 9.5 L15 14.5"/>
     </g>
-  </svg>
-</button>
-<button id="qualityBtn" aria-label="Качество графики: качество" aria-pressed="false" title="Качество графики: качество — нажмите, чтобы переключить">
-  <svg class="gem" viewBox="0 0 24 24" aria-hidden="true">
-    <g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" stroke-linecap="round">
-      <path d="M7 4.5 H17 L20.5 9 L12 20 L3.5 9 Z"/>
-      <path d="M3.5 9 H20.5"/>
-      <path d="M9.5 4.5 L7.5 9 L12 20 L16.5 9 L14.5 4.5"/>
-    </g>
-  </svg>
-  <svg class="bolt" viewBox="0 0 24 24" aria-hidden="true">
-    <path d="M13.5 2.5 L5 13.5 H11 L10 21.5 L19 10 H12.8 Z" fill="currentColor"/>
   </svg>
 </button>
 <button id="quadBtn" aria-label="Управление полётом: квадрокоптер" aria-pressed="true" title="Управление полётом: квадрокоптер">
@@ -566,10 +526,6 @@ const $homeBtn = document.getElementById('homeBtn');
 const $quadBtn = document.getElementById('quadBtn');
 const $flyUp = document.getElementById('flyUp');
 const $flyDn = document.getElementById('flyDn');
-const $qualityBtn = document.getElementById('qualityBtn');
-const $speedBox = document.getElementById('speedBox');
-const $speedRange = document.getElementById('speedRange');
-const $speedVal = document.getElementById('speedVal');
 
 /* Подсказка на старте — одна для всех устройств: тот же вид, что на планшете
    (плашки клавиш <kbd> и текст), независимо от сенсорного экрана. */
@@ -872,8 +828,8 @@ function toggleWallsXray() {
   cycleWallOpacity();
 }
 
-/* Прицел по центру: в полёте — всегда (в том числе на телефоне), в остальных режимах —
-   только когда захвачена мышь (pointer lock). */
+/* Прицел по центру: в полёте — перекрестие всегда (в том числе на телефоне),
+   в остальных режимах — точка, только когда захвачена мышь (pointer lock). */
 let dotLocked = false;
 function refreshDot() {
   const dot = document.getElementById('dot');
@@ -905,7 +861,6 @@ function setMode(m) {
   $flyUp.classList.toggle('on', isFly);
   $flyDn.classList.toggle('on', isFly);
   $quadBtn.classList.toggle('on', isFly);   // кнопка схемы стиков — только в полёте
-  $speedBox.classList.toggle('on', isFly);  // ползунок скорости — только в полёте
   if (!isFly) { flyHold.up = false; flyHold.down = false; }
 
   if (m === 'ceiling') {
@@ -921,7 +876,7 @@ function setMode(m) {
     feet.copy(spawn);
   }
 
-  $modeBtn.innerHTML = 'Камера: <b>' + MODE_NAMES[mode] + '</b>';
+    $modeBtn.innerHTML = 'Камера: <b>' + MODE_NAMES[mode] + '</b>';
   refreshDot();
   console.info('[walker] камера: ' + MODE_NAMES[mode]);
 }
@@ -1499,7 +1454,6 @@ loader.load(MODEL, (gltf) => {
   $modeBtn.classList.add('on');
   $wallsBtn.classList.add('on');
   if (fsSupported) $fsBtn.classList.add('on');
-  $qualityBtn.classList.add('on');
   if (isTouch) $gyroBtn.classList.add('on');
   if (isTouch) $vrBtn.classList.add('on');
 
@@ -2174,7 +2128,6 @@ document.addEventListener('fullscreenchange', () => {
 
 const keys = new Set();
 addEventListener('keydown', (e) => {
-  if (e.target === $speedRange) return;   // ползунок скорости сам обрабатывает стрелки, пока в фокусе
   if (['Space','ArrowUp','ArrowDown','ArrowLeft','ArrowRight'].includes(e.code)) e.preventDefault();
   keys.add(e.code);
   if (e.code === 'KeyR') resetToStart();
@@ -2234,53 +2187,6 @@ const $hud = document.getElementById('hud');
 const MAX_PR = Math.min(devicePixelRatio, 2);
 let pr = Math.min(devicePixelRatio, 1.5);
 renderer.setPixelRatio(pr);
-
-/* ── качество графики: «качество» — полный pixel ratio (до 2), «производительность» — 1 ── */
-const QUALITY_KEY = 'walker_quality_v1';
-let quality = 'quality';
-try { const q = localStorage.getItem(QUALITY_KEY); if (q === 'perf' || q === 'quality') quality = q; } catch (e) { /* localStorage недоступен */ }
-function applyQuality() {
-  pr = quality === 'perf' ? Math.min(devicePixelRatio, 1) : MAX_PR;
-  renderer.setPixelRatio(pr);
-  renderer.setSize(innerWidth, innerHeight);
-  const perf = quality === 'perf';
-  $qualityBtn.classList.toggle('perf', perf);
-  const label = 'Качество графики: ' + (perf ? 'производительность' : 'качество');
-  $qualityBtn.setAttribute('aria-label', label);
-  $qualityBtn.setAttribute('aria-pressed', perf ? 'true' : 'false');
-  $qualityBtn.title = label + ' — нажмите, чтобы переключить';
-}
-function toggleQuality() {
-  quality = quality === 'perf' ? 'quality' : 'perf';
-  try { localStorage.setItem(QUALITY_KEY, quality); } catch (e) { /* ignore */ }
-  applyQuality();
-  console.info('[walker] качество графики: ' + (quality === 'perf' ? 'производительность' : 'качество') + ' (pixel ratio ' + pr + ')');
-}
-$qualityBtn.addEventListener('click', (e) => { e.stopPropagation(); toggleQuality(); });
-applyQuality();
-
-/* ── скорость полёта: ползунок сверху по центру (виден только в режиме «полёт») ── */
-const SPEED_KEY = 'walker_fly_speed_v1';
-let flySpeed = FLY_SPEED;
-try {
-  const v = parseFloat(localStorage.getItem(SPEED_KEY));
-  if (isFinite(v)) flySpeed = Math.max(1, Math.min(12, v));
-} catch (e) { /* localStorage недоступен */ }
-function refreshSpeedUI() {
-  $speedRange.value = String(flySpeed);
-  $speedVal.textContent = flySpeed.toFixed(1) + ' м/с';
-  $speedRange.setAttribute('aria-valuetext', flySpeed.toFixed(1) + ' метров в секунду');
-}
-$speedRange.addEventListener('input', () => {
-  flySpeed = Math.max(1, Math.min(12, parseFloat($speedRange.value) || FLY_SPEED));
-  refreshSpeedUI();
-  try { localStorage.setItem(SPEED_KEY, String(flySpeed)); } catch (e) { /* ignore */ }
-});
-$speedRange.addEventListener('change', () => {
-  console.info('[walker] скорость полёта: ' + flySpeed.toFixed(1) + ' м/с');
-  $speedRange.blur();                 // снимаем фокус, чтобы стрелки клавиатуры снова управляли камерой
-});
-refreshSpeedUI();
 
 renderer.setAnimationLoop(() => {
   const dt = Math.min(clock.getDelta(), 0.05);
@@ -2355,7 +2261,7 @@ renderer.setAnimationLoop(() => {
       /* ПОЛЁТ: без гравитации и без столкновений. Две схемы (кнопка над домиком):
          'quad'  — вперёд/назад и вбок по горизонту, вверх/вниз — тяга левым кругом;
          'plain' — летим куда смотрим, правый круг — поворот обзора (как было раньше). */
-      const spd = (has('ShiftLeft','ShiftRight') ? flySpeed * 1.5 : flySpeed) * dt;   // скорость — ползунок; Shift — ×1.5
+      const spd = (has('ShiftLeft','ShiftRight') ? RUN : FLY_SPEED) * dt;
       const rx =  Math.cos(yawS), rz = -Math.sin(yawS);
 
       if (flyScheme === 'quad') {
