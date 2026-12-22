@@ -374,9 +374,8 @@ const EYE        = 1.62;    // высота глаз, м
 const RADIUS     = 0.22;    // радиус игрока, м
 const WALK       = 2.2;     // м/с
 const RUN        = 4.5;
-const JUMP       = 5.2;     // м/с — максимальная высота прыжка
-const GRAVITY_UP = 12.0;    // м/с² — на подъёме
-const GRAVITY_DN = 5.0;     // м/с² — мягкое и плавное падение
+const GRAVITY    = 9.8;
+const JUMP       = 3.4;
 const FLY_SPEED  = 3.0;     // м/с — скорость полёта
 const SENS_MOUSE = 0.0022;
 const SENS_TOUCH = 0.0040;
@@ -681,7 +680,7 @@ function makeFloorPlane(box) {
   const size = box.getSize(new THREE.Vector3());
   const geo = new THREE.PlaneGeometry(Math.max(size.x, 1), Math.max(size.z, 1));
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x14161a, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
+    color: 0x23272e, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
   });
   const m = new THREE.Mesh(geo, mat);
   m.rotation.x = -Math.PI / 2;
@@ -697,7 +696,7 @@ function makeFloorPlane(box) {
 
 /* ── тёмный пол модели: лучами вниз находим меши, лежащие на уровне пола,
    и перекрашиваем их материалы в тёмный цвет ── */
-const FLOOR_DARK = 0x16181d;
+const FLOOR_DARK = 0x262a31;
 
 function darkenModelFloor(level, wb) {
   const ws = wb.getSize(new THREE.Vector3());
@@ -1456,10 +1455,10 @@ loader.load(MODEL, (gltf) => {
     }
   }
 
-  /* старт — в режиме «полёт» (камера над объектом); C переключает: полёт → потолок → пол */
-  setMode('fly');
+  /* старт — в режиме «потолок» (камера на крыше объекта); C переключает: потолок → пол → полёт */
+  setMode('floor');
 
-  /* стартовый вид: пока игрок не сдвинулся — камера в центре помещения, смотрит вниз на 30° */
+  /* стартовый обзор: пока игрок не сдвинулся — камера снаружи, виден весь объект */
   setupIntroView();
 
   /* сноски — только свои: восстанавливаем те, что пользователь поставил в прошлый раз */
@@ -2278,7 +2277,7 @@ renderer.setAnimationLoop(() => {
     const mag = Math.hypot(fwd, str);
     if (mag > 1) { fwd /= mag; str /= mag; }
 
-    /* стартовый вид заканчивается на первом движении (или подъёме/спуске в полёте) */
+    /* стартовый обзор заканчивается на первом движении (или подъёме/спуске в полёте) */
     if (intro && (mag > 0.08 || has('Space') || has('KeyQ') || flyHold.up || flyHold.down)) leaveIntro();
 
     if (mode === 'fly') {
@@ -2325,7 +2324,8 @@ renderer.setAnimationLoop(() => {
         feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x + dx));
         feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z + dz));
       } else {
-        /* пол: идём сквозь стены и мебель — ограничены границами объекта (flyB), чтобы не улететь далеко */
+        /* пол: идём сквозь стены и мебель — без столкновений (moveAxis/obstacleDist
+           остаются только для справки; границы — как у полёта, чтобы не уйти в бесконечность) */
         feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x + dx));
         feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z + dz));
       }
@@ -2336,20 +2336,15 @@ renderer.setAnimationLoop(() => {
       vy = 0;
       onGround = false;
     } else if (mode === 'floor') {
-      if (flyB) {
-        feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x));
-        feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z));
-      }
       const fl = floorY();
       onGround = fl !== null && feet.y - fl < 0.06;
 
       if (onGround && has('Space')) { vy = JUMP; onGround = false; }
 
-      const grav = vy > 0 ? GRAVITY_UP : GRAVITY_DN;
-      vy -= grav * dt;
+      vy -= GRAVITY * dt;
       feet.y += vy * dt;
 
-      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; onGround = true; }
+      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
       else if (fl === null && floorBase !== null && feet.y < floorBase) {
         feet.y = floorBase; vy = 0; onGround = true;
       }
@@ -2391,6 +2386,22 @@ addEventListener('resize', () => {
 });
 
 addEventListener('orientationchange', () => setTimeout(() => dispatchEvent(new Event('resize')), 200));
+
+window.__vis3 = () => {
+  const c = modelBox.getCenter(new THREE.Vector3());
+  const cam = camera.position;
+  const b = modelBox; const cs = [];
+  for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) {
+    const v = new THREE.Vector3(x, y, z).project(camera);
+    cs.push(Math.abs(v.x) <= 1 && Math.abs(v.y) <= 1 && v.z < 1);
+  }
+  return { mode, intro: !!intro,
+    cam: [+cam.x.toFixed(2), +cam.y.toFixed(2), +cam.z.toFixed(2)],
+    boxCenter: [+c.x.toFixed(2), +c.y.toFixed(2), +c.z.toFixed(2)],
+    isCenter: Math.hypot(cam.x - c.x, cam.y - c.y, cam.z - c.z) < 0.01,
+    pitchDeg: +(pitchS * 180 / Math.PI).toFixed(1), yawDeg: +(yawS * 180 / Math.PI).toFixed(1),
+    insideCorners: cs.filter(Boolean).length + '/8' };
+};
 </script>
 </body>
 </html>
