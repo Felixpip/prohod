@@ -374,8 +374,9 @@ const EYE        = 1.62;    // высота глаз, м
 const RADIUS     = 0.22;    // радиус игрока, м
 const WALK       = 2.2;     // м/с
 const RUN        = 4.5;
-const GRAVITY    = 9.8;
-const JUMP       = 3.4;
+const JUMP       = 5.2;     // м/с — максимальная высота прыжка
+const GRAVITY_UP = 12.0;    // м/с² — на подъёме
+const GRAVITY_DN = 5.0;     // м/с² — мягкое и плавное падение
 const FLY_SPEED  = 3.0;     // м/с — скорость полёта
 const SENS_MOUSE = 0.0022;
 const SENS_TOUCH = 0.0040;
@@ -486,6 +487,7 @@ let ceilingY = null;    // верх модели — уровень «потол
 let ceilB = null;       // границы крыши {minX,maxX,minZ,maxZ}
 let flyB = null;        // границы полёта {minX,maxX,minZ,maxZ,minY,maxY}
 let flyStart = null;    // откуда начинается полёт
+let intro = null;       // стартовый вид { pos }: камера в центре помещения, смотрит вниз; null — вид закончился
 let mode = 'fly';       // 'floor' | 'ceiling' | 'fly' — старт в полёте
 /* схема джойстиков в полёте: 'quad' — как на квадрокоптере (Mode 2),
    'plain' — прежняя (левый круг — идти/вбок, правый — поворот обзора). Выбор помнится в браузере. */
@@ -679,7 +681,7 @@ function makeFloorPlane(box) {
   const size = box.getSize(new THREE.Vector3());
   const geo = new THREE.PlaneGeometry(Math.max(size.x, 1), Math.max(size.z, 1));
   const mat = new THREE.MeshStandardMaterial({
-    color: 0x23272e, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
+    color: 0x14161a, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
   });
   const m = new THREE.Mesh(geo, mat);
   m.rotation.x = -Math.PI / 2;
@@ -695,7 +697,7 @@ function makeFloorPlane(box) {
 
 /* ── тёмный пол модели: лучами вниз находим меши, лежащие на уровне пола,
    и перекрашиваем их материалы в тёмный цвет ── */
-const FLOOR_DARK = 0x262a31;
+const FLOOR_DARK = 0x16181d;
 
 function darkenModelFloor(level, wb) {
   const ws = wb.getSize(new THREE.Vector3());
@@ -848,6 +850,17 @@ function eyeHeight() {
   return EYE;
 }
 
+/* Стартовый вид: камера в центре помещения (центр габарита модели) и смотрит вниз под углом 30°.
+   Действует, пока игрок не сдвинулся; первое движение / C / R возвращают камеру в выбранный режим. */
+const INTRO_PITCH = THREE.MathUtils.degToRad(-30);
+function setupIntroView() {
+  if (!modelBox) return;
+  intro = { pos: modelBox.getCenter(new THREE.Vector3()) };
+  yaw = yawS = 0;
+  pitch = pitchS = INTRO_PITCH;
+}
+function leaveIntro() { intro = null; }
+
 /* Переключение «камера на полу / камера на потолке». */
 function setMode(m) {
   if (m === 'ceiling' && ceilingY === null) return;
@@ -864,10 +877,11 @@ function setMode(m) {
   if (!isFly) { flyHold.up = false; flyHold.down = false; }
 
   if (m === 'ceiling') {
-    /* ставим на крышу, не выходя за её границы */
+    /* ставим на крышу, не выходя за её границы, и смотрим вниз — на объект */
     feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x));
     feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z));
     feet.y = ceilingY;
+    pitch = INTRO_PITCH;
   } else if (m === 'fly') {
     /* поднимаем над объектом и смотрим вниз */
     feet.copy(flyStart);
@@ -882,6 +896,7 @@ function setMode(m) {
 }
 
 function cycleMode() {
+  leaveIntro();            // переключение режима — сразу выходим из стартового обзора
   /* порядок: полёт → потолок → пол → полёт */
   const next = mode === 'fly' ? 'ceiling' : (mode === 'ceiling' ? 'floor' : 'fly');
   setMode(next);
@@ -1441,8 +1456,11 @@ loader.load(MODEL, (gltf) => {
     }
   }
 
-  /* старт — в режиме «потолок» (камера на крыше объекта); C переключает: потолок → пол → полёт */
-  setMode('ceiling');
+  /* старт — в режиме «полёт» (камера над объектом); C переключает: полёт → потолок → пол */
+  setMode('fly');
+
+  /* стартовый вид: пока игрок не сдвинулся — камера в центре помещения, смотрит вниз на 30° */
+  setupIntroView();
 
   /* сноски — только свои: восстанавливаем те, что пользователь поставил в прошлый раз */
   loadSavedCallouts();
@@ -1784,6 +1802,7 @@ async function enterVR() {
 
   addEventListener('deviceorientation', onDeviceOrientation);
 
+  leaveIntro();
   vrMode = true;
   vrWalking = false;
   vrCalibrated = false;
@@ -1947,6 +1966,7 @@ async function enterGyro() {
 
   addEventListener('deviceorientation', onDeviceOrientation);
 
+  leaveIntro();
   gyroMode = true;
   vrCalibrated = false;
   vrDev.got = false;
@@ -1991,6 +2011,7 @@ setLamp(false);   // старт — с выключенным фонариком
 
 /* домик между кружками — вернуться на старт (то же, что клавиша R) */
 function resetToStart() {
+  leaveIntro();
   feet.copy(mode === 'fly' ? flyStart : spawn);
   vy = 0;
 }
@@ -2257,6 +2278,9 @@ renderer.setAnimationLoop(() => {
     const mag = Math.hypot(fwd, str);
     if (mag > 1) { fwd /= mag; str /= mag; }
 
+    /* стартовый вид заканчивается на первом движении (или подъёме/спуске в полёте) */
+    if (intro && (mag > 0.08 || has('Space') || has('KeyQ') || flyHold.up || flyHold.down)) leaveIntro();
+
     if (mode === 'fly') {
       /* ПОЛЁТ: без гравитации и без столкновений. Две схемы (кнопка над домиком):
          'quad'  — вперёд/назад и вбок по горизонту, вверх/вниз — тяга левым кругом;
@@ -2301,8 +2325,7 @@ renderer.setAnimationLoop(() => {
         feet.x = Math.max(ceilB.minX, Math.min(ceilB.maxX, feet.x + dx));
         feet.z = Math.max(ceilB.minZ, Math.min(ceilB.maxZ, feet.z + dz));
       } else {
-        /* пол: идём сквозь стены и мебель — без столкновений (moveAxis/obstacleDist
-           остаются только для справки; границы — как у полёта, чтобы не уйти в бесконечность) */
+        /* пол: идём сквозь стены и мебель — ограничены границами объекта (flyB), чтобы не улететь далеко */
         feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x + dx));
         feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z + dz));
       }
@@ -2313,15 +2336,20 @@ renderer.setAnimationLoop(() => {
       vy = 0;
       onGround = false;
     } else if (mode === 'floor') {
+      if (flyB) {
+        feet.x = Math.max(flyB.minX, Math.min(flyB.maxX, feet.x));
+        feet.z = Math.max(flyB.minZ, Math.min(flyB.maxZ, feet.z));
+      }
       const fl = floorY();
       onGround = fl !== null && feet.y - fl < 0.06;
 
       if (onGround && has('Space')) { vy = JUMP; onGround = false; }
 
-      vy -= GRAVITY * dt;
+      const grav = vy > 0 ? GRAVITY_UP : GRAVITY_DN;
+      vy -= grav * dt;
       feet.y += vy * dt;
 
-      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
+      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; onGround = true; }
       else if (fl === null && floorBase !== null && feet.y < floorBase) {
         feet.y = floorBase; vy = 0; onGround = true;
       }
@@ -2331,7 +2359,12 @@ renderer.setAnimationLoop(() => {
     }
 
     if (!vrMode) {
-      camera.position.set(feet.x, feet.y + eyeHeight(), feet.z);
+      if (intro) {
+        /* стартовый вид: камера в центре помещения, смотрит вниз на 30° */
+        camera.position.copy(intro.pos);
+      } else {
+        camera.position.set(feet.x, feet.y + eyeHeight(), feet.z);
+      }
       camera.rotation.set(pitchS, yawS, 0);
     }
   }
