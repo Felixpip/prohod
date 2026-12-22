@@ -212,7 +212,7 @@
 <body>
 <div id="dot"></div>
 <div id="hud"></div>
-
+<div id="callouts"></div>
 <div id="warn"></div>
 <button id="lampBtn" aria-label="Фонарик" aria-pressed="false" title="Фонарик (L)">
   <svg viewBox="0 0 24 24" aria-hidden="true">
@@ -374,9 +374,8 @@ const EYE        = 1.62;    // высота глаз, м
 const RADIUS     = 0.22;    // радиус игрока, м
 const WALK       = 2.2;     // м/с
 const RUN        = 4.5;
-const JUMP       = 6.5;     // м/с — максимальная высота прыжка
-const GRAVITY_UP = 15.0;    // м/с² — на подъёме
-const GRAVITY_DN = 4.2;     // м/с² — мягкое и плавное падение
+const GRAVITY    = 9.8;
+const JUMP       = 3.4;
 const FLY_SPEED  = 3.0;     // м/с — скорость полёта
 const SENS_MOUSE = 0.0022;
 const SENS_TOUCH = 0.0040;
@@ -403,107 +402,38 @@ renderer.toneMappingExposure = 15;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-
-/* ── Трава вокруг здания на расстоянии 3 метра ── */
-function makeGrassSurround(wb, floorY) {
-  const size = wb.getSize(new THREE.Vector3());
-  const pad = 3.0;
-  const w = size.x + pad * 2;
-  const h = size.z + pad * 2;
-  
-  const shape = new THREE.Shape();
-  shape.absarc(0, 0, Math.max(w, h) * 1.2, 0, Math.PI * 2, false);
-  
-  const hole = new THREE.Path();
-  const hw = size.x / 2 + 0.2, hh = size.z / 2 + 0.2;
-  hole.absarc(0, 0, Math.max(hw, hh), 0, Math.PI * 2, true);
-  shape.holes.push(hole);
-
-  const geo = new THREE.ShapeGeometry(shape, 32);
-  const mat = new THREE.MeshStandardMaterial({
-    color: 0x3d6b38, roughness: 0.92, metalness: 0.05, side: THREE.DoubleSide
-  });
-  const grass = new THREE.Mesh(geo, mat);
-  grass.rotation.x = -Math.PI / 2;
-  const center = wb.getCenter(new THREE.Vector3());
-  grass.position.set(center.x, floorY - 0.01, center.z);
-  grass.receiveShadow = true;
-  grass.name = 'surround_grass';
-  scene.add(grass);
-}
-
-scene.background = new THREE.Color(0xffffff);
-scene.fog = new THREE.Fog(0xffffff, 60, 250);
+scene.background = new THREE.Color(0xb7d2ea);
+scene.fog = new THREE.Fog(0xc5dced, 40, 120);
 
 /* ── небо: градиентный купол вокруг всей сцены ──
    Цвета заданы на canvas и выводятся без тонмаппинга (toneMapped:false),
    поэтому экспозиция сцены (15) на небо не влияет — оно всегда голубое. */
 function makeSkyDome() {
   const c = document.createElement('canvas');
-  c.width = 1024; c.height = 1024;
+  c.width = 1024; c.height = 512;
   const g = c.getContext('2d');
-
-  // Закатный градиент неба (тёмный сине-фиолетовый зенит -> оранжево-розовый закат у горизонта)
   const gr = g.createLinearGradient(0, 0, 0, 512);
-  gr.addColorStop(0.0, '#0b0f19');   // глубокая ночь вверху
-  gr.addColorStop(0.25, '#181b2e');  // тёмно-синее сумеречное небо
-  gr.addColorStop(0.55, '#3d2545');  // фиолетово-пурпурные сумерки
-  gr.addColorStop(0.78, '#8c3d32');  // закатное марево
-  gr.addColorStop(0.92, '#e06b38');  // яркая полоса заката у горизонта
-  gr.addColorStop(0.96, '#f4a261');  // золотой горизонт
-  gr.addColorStop(1.0, '#2d382e');   // тёплая закатная полоса между небом и землей
+  gr.addColorStop(0.00, '#1d4e86');   // зенит — чуть темнее
+  gr.addColorStop(0.30, '#3d7bb8');
+  gr.addColorStop(0.46, '#7eafd4');
+  gr.addColorStop(0.50, '#c5dced');   // линия горизонта
+  gr.addColorStop(0.53, '#a8bccb');
+  gr.addColorStop(1.00, '#6e7c8c');   // ниже горизонта — дальняя земля
   g.fillStyle = gr;
-  g.fillRect(0, 0, 1024, 1024);
+  g.fillRect(0, 0, 1024, 512);
 
-  // Звёзды и созвездия по всему небу
-  g.fillStyle = '#ffffff';
-  for (let i = 0; i < 220; i++) {
-    const x = (i * 73.5) % 1024;
-    const y = (i * 41.2) % 650; // верхняя и средняя часть неба
-    g.globalAlpha = 0.4 + (i % 5) * 0.15;
-    g.beginPath(); g.arc(x, y, (i % 3 === 0) ? 1.8 : 1.2, 0, Math.PI * 2); g.fill();
-  }
-  g.globalAlpha = 1.0;
-
-  // Функция для рисования созвездий (линии + звёзды)
-  function drawConstellation(pts) {
-    g.strokeStyle = 'rgba(255, 255, 255, 0.38)';
-    g.lineWidth = 1.1;
-    g.beginPath();
-    for (let i = 0; i < pts.length; i++) {
-      const pt = pts[i];
-      if (i === 0) g.moveTo(pt[0], pt[1]); else g.lineTo(pt[0], pt[1]);
-    }
-    g.stroke();
-    for (const pt of pts) {
-      g.fillStyle = '#ffffff';
-      g.beginPath(); g.arc(pt[0], pt[1], 2.4, 0, Math.PI * 2); g.fill();
-    }
-  }
-
-  // Несколько крупных созвездий по всему небу
-  drawConstellation([[150, 100], [190, 85], [240, 110], [280, 95], [320, 130]]); // Лебедь / Дракон
-  drawConstellation([[450, 80], [490, 120], [540, 100], [580, 140]]);             // Пегас
-  drawConstellation([[700, 70], [740, 110], [790, 80], [830, 125], [880, 90]]);     // Орион / Близнецы
-  drawConstellation([[180, 260], [225, 240], [270, 270], [315, 250], [360, 280]]);   // Большая Медведица
-  drawConstellation([[600, 220], [640, 250], [690, 230], [730, 265], [780, 240]]);   // Кассиопея / Цефей
-  drawConstellation([[850, 280], [890, 310], [940, 290], [980, 330]]);             // Малая Медведица
-
-  // Полная Луна с мягким свечением
-  const moonX = 820, moonY = 220, moonR = 36;
-  const glow = g.createRadialGradient(moonX, moonY, moonR, moonX, moonY, moonR * 3);
-  glow.addColorStop(0, 'rgba(255, 240, 200, 0.35)');
-  glow.addColorStop(1, 'rgba(255, 240, 200, 0)');
+  /* солнце: мягкий ореол и яркий диск в верхней половине неба */
+  const sx = 760, sy = 150, R = 34;
+  const glow = g.createRadialGradient(sx, sy, R * 0.4, sx, sy, R * 5);
+  glow.addColorStop(0.00, 'rgba(255,244,210,0.85)');
+  glow.addColorStop(0.25, 'rgba(255,220,140,0.35)');
+  glow.addColorStop(1.00, 'rgba(255,220,140,0)');
   g.fillStyle = glow;
-  g.fillRect(moonX - moonR * 3, moonY - moonR * 3, moonR * 6, moonR * 6);
-
-  g.fillStyle = '#fefae0';
-  g.beginPath(); g.arc(moonX, moonY, moonR, 0, Math.PI * 2); g.fill();
-  // Текстура лунных кратеров (мягкие тени)
-  g.fillStyle = 'rgba(210, 215, 220, 0.3)';
-  g.beginPath(); g.arc(moonX - 10, moonY - 8, 8, 0, Math.PI * 2); g.fill();
-  g.beginPath(); g.arc(moonX + 12, moonY + 10, 11, 0, Math.PI * 2); g.fill();
-  g.beginPath(); g.arc(moonX - 8, moonY + 12, 6, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(sx, sy, R * 5, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fff6d8';
+  g.beginPath(); g.arc(sx, sy, R, 0, Math.PI * 2); g.fill();
+  g.fillStyle = '#fffef4';
+  g.beginPath(); g.arc(sx - 6, sy - 6, R * 0.45, 0, Math.PI * 2); g.fill();
 
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -513,8 +443,8 @@ function makeSkyDome() {
   });
   const sky = new THREE.Mesh(geo, mat);
   sky.name = 'sky';
-  sky.renderOrder = -1;
-  sky.frustumCulled = false;
+  sky.renderOrder = -1;       // рисуется раньше всего остального
+  sky.frustumCulled = false;  // камера всегда внутри купола
   scene.add(sky);
   return sky;
 }
@@ -530,11 +460,11 @@ const cameraR = new THREE.PerspectiveCamera(70, 1, 0.05, 400);
 /* Свет. Помещения из Компаса приходят без источников света, а glTF их
    всё равно не переносит — поэтому светим из кода.
    Яркость можно менять клавишами [ и ] — крутится общая экспозиция. */
-const hemi = new THREE.HemisphereLight(0xffffff, 0xd0d8e8, 3.5);
+const hemi = new THREE.HemisphereLight(0xffffff, 0xc2c8d4, 5.5);
 scene.add(hemi);
-scene.add(new THREE.AmbientLight(0xffffff, 4.5));   // яркий общий свет для стен
+scene.add(new THREE.AmbientLight(0xffffff, 8.5));   // общий свет: было 3.5 (+5)
 
-const key = new THREE.DirectionalLight(0xffffff, 5.0);   // основное освещение
+const key = new THREE.DirectionalLight(0xfff0dc, 12.0);   // основной свет: было 4.0, тёплый оттенок
 key.position.set(6, 12, 8);
 scene.add(key);
 const key2 = new THREE.DirectionalLight(0xffffff, 3.0);
@@ -761,43 +691,26 @@ function findFloorAndSpawn(wb) {
 /* Если в модели пола нет — строим его сами. Тонкая плоскость по низу
    габарита, видимая, из того же материала, что и стены по цвету. */
 function makeFloorPlane(box) {
-  const c = document.createElement('canvas');
-  c.width = 512; c.height = 512;
-  const ctx = c.getContext('2d');
-  const grad = ctx.createRadialGradient(256, 256, 10, 256, 256, 256);
-  grad.addColorStop(0.0, '#dcdde1');  // серый вблизи
-  grad.addColorStop(0.5, '#eceef2');  // светло-серый
-  grad.addColorStop(0.9, '#f8f9fa');  // почти белый
-  grad.addColorStop(1.0, '#ffffff');  // белый у горизонта
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 512);
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(40, 40);
-
-  const geo = new THREE.PlaneGeometry(300, 300);
+  const size = box.getSize(new THREE.Vector3());
+  const geo = new THREE.PlaneGeometry(Math.max(size.x, 1), Math.max(size.z, 1));
   const mat = new THREE.MeshStandardMaterial({
-    map: tex, roughness: 0.85, metalness: 0.0, side: THREE.DoubleSide
+    color: 0x16181c, roughness: 0.95, metalness: 0.0, side: THREE.DoubleSide
   });
   const m = new THREE.Mesh(geo, mat);
   m.rotation.x = -Math.PI / 2;
-  const center = box.getCenter(new THREE.Vector3());
-  m.position.set(center.x, box.min.y, center.z);
+  m.position.set((box.min.x + box.max.x) / 2, box.min.y, (box.min.z + box.max.z) / 2);
   m.name = 'auto_floor';
   m.receiveShadow = true;
   scene.add(m);
   if (colliders) colliders.push(m);
   if (floorMeshes) floorMeshes.push(m);
-  console.warn(`[walker] в модели пола нет — построил свой до горизонта на Y=${box.min.y.toFixed(2)}`);
+  console.warn(`[walker] в модели пола нет — построил свой на Y=${box.min.y.toFixed(2)}`);
   return m;
 }
 
 /* ── тёмный пол модели: лучами вниз находим меши, лежащие на уровне пола,
    и перекрашиваем их материалы в тёмный цвет ── */
-const FLOOR_DARK = 0x262a31;
+const FLOOR_DARK = 0x14161a;
 
 function darkenModelFloor(level, wb) {
   const ws = wb.getSize(new THREE.Vector3());
@@ -945,9 +858,9 @@ function refreshDot() {
 function eyeHeight() {
   if (mode === 'floor' && ceilingY !== null && floorLevel !== null) {
     const h = ceilingY - floorLevel;
-    if (h > 0.6) return h * 0.6 + 0.25;
+    if (h > 0.6) return h * 0.6;
   }
-  return EYE + 0.25;
+  return EYE;
 }
 
 /* Стартовый вид: камера в центре помещения (центр габарита модели) и смотрит вниз под углом 30°.
@@ -1540,7 +1453,6 @@ loader.load(MODEL, (gltf) => {
       feet.set(spot.x, spot.y + 0.02, spot.z);
       spawn.copy(feet);
       darkenModelFloor(spot.y, wb);   // пол модели — тёмный
-      makeGrassSurround(wb, spot.y);
       console.info(`[walker] пол на Y=${spot.y.toFixed(2)}, старт (${spot.x.toFixed(2)}, ${spot.z.toFixed(2)}),`
                  + ` до стены ${spot.free.toFixed(1)} м`);
     } else {
@@ -1558,13 +1470,13 @@ loader.load(MODEL, (gltf) => {
   }
 
   /* старт — в режиме «потолок» (камера на крыше объекта); C переключает: потолок → пол → полёт */
-  setMode('floor');
+  setMode('ceiling');
 
   /* стартовый обзор: пока игрок не сдвинулся — камера снаружи, виден весь объект */
   setupIntroView();
 
   /* сноски — только свои: восстанавливаем те, что пользователь поставил в прошлый раз */
-  
+  loadSavedCallouts();
 
   ready = true;
   $load.classList.add('hidden');
@@ -2438,29 +2350,21 @@ renderer.setAnimationLoop(() => {
       vy = 0;
       onGround = false;
     } else if (mode === 'floor') {
-      const fl = floorLevel;
-      // проверяем, стоим ли на полу
-      onGround = (feet.y <= fl + 0.05 && vy <= 0);
+      const fl = floorY();
+      onGround = fl !== null && feet.y - fl < 0.06;
 
-      if (onGround && has('Space')) {
-        vy = JUMP;
-        onGround = false;
-      }
+      if (onGround && has('Space')) { vy = JUMP; onGround = false; }
 
-      // На подъёме одна гравитация, на падении — меньше (плавное падение)
-      const grav = vy > 0 ? GRAVITY_UP : GRAVITY_DN;
-      vy -= grav * dt;
+      vy -= GRAVITY * dt;
       feet.y += vy * dt;
 
-      // Приземление на пол
-      if (feet.y <= fl) {
-        feet.y = fl;
-        vy = 0;
-        onGround = true;
+      if (fl !== null && feet.y < fl) { feet.y = fl; vy = 0; }
+      else if (fl === null && floorBase !== null && feet.y < floorBase) {
+        feet.y = floorBase; vy = 0; onGround = true;
       }
 
       /* выпал из мира — вернуть на старт */
-      if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; onGround = true; }
+      if (feet.y < spawn.y - 8) { feet.copy(spawn); vy = 0; }
     }
 
     if (!vrMode) {
@@ -2477,7 +2381,7 @@ renderer.setAnimationLoop(() => {
   if (vrMode && ready) renderVR();
   else renderer.render(scene, camera);
 
-  
+  if (ready) updateCallouts();
 
   if (ready) {
     $hud.innerHTML =
