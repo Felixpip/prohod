@@ -422,15 +422,6 @@ function makeSkyDome() {
   g.fillStyle = gr;
   g.fillRect(0, 0, 1024, 512);
 
-  /* купол: квадратные ячейки по всей полусфере неба */
-  const cell = 48;
-  g.strokeStyle = 'rgba(255,255,255,0.28)';
-  g.lineWidth = 1.5;
-  g.beginPath();
-  for (let x = 0; x <= 1024; x += cell) { g.moveTo(x, 0); g.lineTo(x, 512); }
-  for (let y = 0; y <= 512; y += cell) { g.moveTo(0, y); g.lineTo(1024, y); }
-  g.stroke();
-
   /* солнце втрое меньше прежнего (диск ~11 px вместо 34) */
   const sx = 760, sy = 150, R = 11;
   const glow = g.createRadialGradient(sx, sy, R * 0.4, sx, sy, R * 5);
@@ -1448,7 +1439,7 @@ loader.load(MODEL, (gltf) => {
     flyB = { minX: wb.min.x - 3, maxX: wb.max.x + 3,
              minZ: wb.min.z - 3, maxZ: wb.max.z + 3,
              minY: wb.min.y + 0.2, maxY: wb.max.y + 15 };
-    flyStart = new THREE.Vector3(wc.x, wb.max.y + 1.2, wc.z);
+    flyStart = new THREE.Vector3(wc.x, wb.min.y + 5, wc.z);
 
     /* пол и старт — лучами вниз по сетке, а не по низу/центру габарита */
     const spot = SPAWN_MANUAL
@@ -1479,10 +1470,10 @@ loader.load(MODEL, (gltf) => {
   }
 
   /* старт — в режиме «потолок» (камера на крыше объекта); C переключает: потолок → пол → полёт */
-  setMode('ceiling');
-
-  /* стартовый обзор: пока игрок не сдвинулся — камера снаружи, виден весь объект */
-  setupIntroView();
+  flyStart.y = floorLevel + 5;
+  setMode('fly');
+  pitch = pitchS = -Math.PI / 2 + 0.12;
+  intro = null;
 
   /* сноски — только свои: восстанавливаем те, что пользователь поставил в прошлый раз */
   loadSavedCallouts();
@@ -1611,9 +1602,8 @@ addEventListener('pointermove', (e) => {
 /* клик по объекту — поставить сноску; в pointer lock — по центру (прицел) */
 canvas.addEventListener('click', (e) => {
   if (!ready || vrMode) return;
-  if (document.pointerLockElement === canvas) { addCalloutAt(); return; }
-  if (dragMoved > 6) { dragMoved = 0; return; }      // это было вращение обзора, не клик
-  addCalloutAt(e.clientX, e.clientY);
+  return;
+  /* выбор объектов отключён */
 });
 
 /* правая кнопка по сноске — убрать её */
@@ -1649,7 +1639,7 @@ function tapEnd(e) {
     if (t.identifier !== tap.id) continue;
     const wasTap = tap.moved < 12 && performance.now() - tap.t < 600;
     tap.id = null;
-    if (wasTap) addCalloutAt(t.clientX, t.clientY);
+    /* выбор объектов отключён */
   }
 }
 
