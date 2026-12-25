@@ -1475,12 +1475,13 @@ loader.load(MODEL, (gltf) => {
     modelBox = wb.clone();
     const wc = wb.getCenter(new THREE.Vector3());
 
-    /* стены = крупные тонкие панели оболочки (isEnvelope). Если таких не нашлось
-       (модель одним куском) — прозрачной делаем всю модель, как раньше. */
-    const env = meshes.filter(o => !o.name.startsWith('col_') && isEnvelope(o));
-    wallMeshes = env.length ? env : meshes;
+    /* Прозрачной делаем ВСЮ модель — стены, пол, потолок и объекты внутри,
+       как было изначально. Отбор «только оболочка» (isEnvelope) оставляем лишь
+       для выбора объекта под курсором (сквозь стены), иначе в реальной модели
+       под условие подходили всего 2 стены. */
+    wallMeshes = meshes.filter(o => !o.name.startsWith('col_'));
     applyOpacity(0.22);
-    console.info(`[walker] прозрачных мешей (оболочка): ${wallMeshes.length} из ${meshes.length}`);
+    console.info(`[walker] прозрачных мешей: ${wallMeshes.length} из ${meshes.length}`);
 
     /* верх модели — «потолок», по нему можно ходить */
     ceilingY = wb.max.y;
